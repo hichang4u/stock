@@ -192,6 +192,8 @@
 - 11/17 ~ 11/19: `NOTIFICATION_RETRIED`·`NOTIFICATION_FAILED` 0건. 11/19 17:17 승격 재시작 뒤 `LATE_OPEN_DAY` 알림 1건(새 이벤트,
   `release/20261119-1`).
 - 11/20: `NOTIFICATION_RETRIED`·`NOTIFICATION_FAILED` 0건.
+- 11/23 ~ 11/27, 11/30: `NOTIFICATION_RETRIED`·`NOTIFICATION_FAILED` 0건, 재시작 없음. 11/30 08:30 `TIME_SYNC_WARN`(252.8ms)은 WARN이라
+  알림 대상이 아니다(CRIT 500ms부터).
 
 ### 8.8 2026-11-09 — 실패한 매수 알림이 재시작으로 "확인 안 됨" 목록에서 사라졌다
 
