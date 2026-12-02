@@ -1,7 +1,10 @@
-# C2 — 당일 공시 + 14:50~15:20 시장 대비 강세 종가 매수 가설 (등록 초안)
+# C2 — 당일 공시 + 14:50~15:20 시장 대비 강세 종가 매수 가설 (등록, 2026-12-02 승인)
 
 > 작성: 2026-11-25 (격리 브랜치 `hichang4u/close-buy-rules-20261125`). 같은 날 리뷰를 반영해 초안을 보완했다(§11).
-> 상태: **등록 초안이다.** 규칙과 임계값은 고정했고, 사용자 승인은 아직이다. 수집기는 없고 표본은 0이다.
+> 2026-12-02: 자료 출처 실측(§8.6)에 맞춰 실행 가능성만 고쳤다. 고르는 규칙과 판정 기준은 그대로다(§11 (3)).
+> 상태: **등록됨. 2026-12-02 사용자 승인.** 이 시점부터 규칙(§3), 임계값, 판정(§5)은 바꾸지 않는다. 바꾸려면 C3로 새로 등록한다.
+> 승인 시점에 수집기는 없고 표본은 0이다. 주 표본은 D-0 ≥ 2026-12-02이면서 수집기가 15:20~15:25 창을 지킨 날부터다
+> (12/02는 승인 전에 창이 지나 표본이 없다).
 > 운영 변경은 없다. 주문 코드, 설정, 예약 작업, 브로커 API, 인증은 건드리지 않았다.
 > 선행 문서:
 > [C1 (닫힘)](2026-09-21-c1-overnight-close-hypothesis.md) §7·§8 ·
@@ -149,8 +152,10 @@
 ### 3.3 가격, 거래대금, 공식 값 정의
 
 **장중 값(결정 입력)**
-- 1분봉을 쓴다. KIS 일별분봉 `FHKST03010230` 또는 같은 정의의 소스이고, **KRX 단독** 정규장이어야 한다.
-- 봉 라벨은 **분의 시작**이다. `144900`은 14:49:00~14:49:59의 체결을 담는다(§8.2 실측).
+- 1분봉을 쓴다. 소스는 **네이버 국내 분봉**(종목 `chart/domestic/item/<코드>/minute`, 지수 `chart/domestic/index/<KOSPI|KOSDAQ>/minute`)이고,
+  **KRX 단독** 정규장이어야 한다(§8.6 실측: 09:00 전 봉이 없고, 15:30 봉 가격 = KRX 공식 종가). KIS는 쓰지 않는다(§7).
+- 봉 라벨은 **분의 시작**이다. `144900`은 14:49:00~14:49:59의 체결을 담는다(§8.2 KIS 실측. 네이버도 09:00 봉에 시가 단일가가,
+  15:30 봉에 종가 단일가가 들고 15:20~15:29 봉이 없어 같은 뜻으로 본다, §8.6).
 
 | 값 | 정의 |
 |---|---|
@@ -170,14 +175,16 @@
 | `close` (D-0 종가) | KRX 공식 정규장 종가(`TDD_CLSPRC`, `KRX_OFFICIAL`) | 네이버 일봉 종가. 19:59 시세라 시간외·NXT가 섞인다(`0edf389`) |
 | `close_auction_volume` (종가 단일가 체결량) | 아래 둘 중 하나만 (A) `KRX_OFFICIAL_AUCTION` 또는 (B) `KRX_ONLY_BARS_PROVEN` | 일반 일거래량. KRX `ACC_TRDVOL`도 시간외를 포함한다(`0edf389`). 일거래량에서 장중 봉 합계를 빼는 대체 |
 | `d1.open` (D+1 시가) | KRX 공식 시가(`TDD_OPNPRC`) | 09:00 분봉의 종가(시가와 다를 수 있다. `0edf389`). 09:00 봉의 시가 필드. 날짜가 붙은 네이버 일봉 시가(잠정값으로만 기록). NXT가 섞인 통합 시세 |
-| `d1.open_auction_volume` | 종가 단일가 체결량과 같은 인증 기준 | |
+| `d1.open_auction_volume` | 종가 단일가 체결량과 같은 인증 기준, 또는 `BAR_0900_UPPER_BOUND`(§3.6) | |
 | `d1.base`, `d1.lower_limit` | D+1 KRX 공식 행. 기준가는 `TDD_CLSPRC − CMPPREVDD_PRC`로 구한다 | |
 
 **종가 단일가 체결량의 두 출처**
 - **(A) `KRX_OFFICIAL_AUCTION`:** KRX가 게시한 그날 정규장 종가 단일가 체결량.
-- **(B) `KRX_ONLY_BARS_PROVEN`:** KRX 단독 정규장 분봉이나 틱의 15:30 단일가 체결량. 그날 그 종목의 정규장 시계열이 **완전함을 증명한 경우에만** 인정한다.
-  - 증명: 09:00 시가 단일가부터 15:30 종가 단일가까지 모든 봉의 거래량 합 = KRX 공식 **정규장 한정** 거래량.
-  - 정규장 한정 공식 값이 없으면 증명은 성립하지 않는다.
+- **(B) `KRX_ONLY_BARS_PROVEN`:** KRX 단독 정규장 분봉이나 틱의 15:30 단일가 체결량. 그날 그 종목의 KRX 시계열이 **완전함을 증명한 경우에만** 인정한다.
+  - 증명: 그날 KRX 단독 분봉 **전부**(09:00 시가 단일가부터 시간외 마지막 봉까지)의 거래량 합 = KRX 공식 총거래량(`ACC_TRDVOL`).
+    둘이 같으면 빠진 봉도 NXT 체결도 없다는 뜻이다. 그중 09:00~15:30 봉을 정규장 시계열로 쓴다.
+  - 같지 않으면(시간외 대량매매 등으로 추정) 증명은 성립하지 않는다. 그날 그 종목은 `PENDING_AUCTION_DATA`다.
+  - 2026-12-02 수정 전에는 "KRX 공식 **정규장 한정** 거래량"과 맞추라고 했으나 그런 공식 값이 없다(§8.6).
 
 **출처가 없으면 정산을 보류한다.** 상태는 `PENDING_CLOSE`, `PENDING_AUCTION_DATA`, `PENDING_BASE`, `PENDING_EXIT`이다.
 - **인증된 0**은 미체결(`UNFILLED`)이다.
@@ -251,11 +258,18 @@
 | D+1 공식 기준가가 없다 | `PENDING_BASE` |
 | 기준가 ≠ `close` (권리락, 배당락, 분할 등) | `EXCLUDED_BASE_ADJUSTED`. 체결된 보유이므로 건수를 판정 표에 따로 적는다 |
 | D+1 하한가나 거래정지 여부를 모른다 | `PENDING_EXIT` (`EXIT_STATE_UNKNOWN`) |
-| **정상 시가 청산**: 거래정지 아님, 공식 시가 > 하한가, 시가 단일가 체결대금이 확인 기준 충족 | `SETTLED` (`OPEN`), 청산가는 공식 시가 |
+| **정상 시가 청산**: 거래정지 아님, 공식 시가 > 하한가, 시가 단일가 체결대금이 확인 기준 충족(아래 상한값 확인 포함) | `SETTLED` (`OPEN`), 청산가는 공식 시가 |
 | **보수적 지연 청산**: 정상 시가 청산이 아니고, 아래 첫 체결 가능 봉을 재현할 수 있다 | `SETTLED` (`DELAYED`), 보유 거래일 수 기록 |
 | 공식 시가가 없다 | `PENDING_EXIT` (`OPEN_DATA_MISSING`) |
 | 시가 단일가 체결량이 인증되지 않았다 | `PENDING_EXIT` (`OPEN_AUCTION_VOLUME_MISSING`) |
 | 그 밖 (하한가 시가, 거래정지, 시가 단일가가 너무 작음) | `HELD_UNRESOLVED` (`LIMIT_DOWN_OPEN`, `HALTED`, `OPEN_AUCTION_TOO_SMALL`) |
+
+**시가 단일가 체결대금의 상한값 확인 (`BAR_0900_UPPER_BOUND`, 2026-12-02 추가).** 시가 단일가 체결량만 따로 주는 출처가 없다(§8.6).
+09:00 봉에는 시가 단일가와 09:00:00~59 연속 매매가 함께 든다. 그래서 다음처럼 본다.
+- 09:00 봉 거래량 × 공식 시가 ≥ 20N이면 확인 기준을 **충족한 것으로 본다.** 단일가만의 값은 이보다 작을 수 있으므로 정산 행에
+  `open_volume_source=BAR_0900_UPPER_BOUND`를 남기고, 판정 보고에 이 방식으로 정산한 건수를 따로 적는다.
+- 09:00 봉 거래량 × 공식 시가 < 20N이면 단일가는 확실히 기준 미달이다(`OPEN_AUCTION_TOO_SMALL`).
+- 09:00 봉 자체도 §3.3 (B)처럼 완전함이 증명된 시계열에서 온 것이어야 한다. 아니면 `OPEN_AUCTION_VOLUME_MISSING`이다.
 
 **첫 체결 가능 봉.** 시가 단일가 이후의 KRX 단독 정규장 1분봉 중 아래 셋을 모두 만족하는 첫 봉이다. 청산가는 그 봉의 **저가**다.
 - 그 세션이 거래정지가 아니다.
@@ -283,13 +297,14 @@
 
 | 입력 | 1차 소스 | 필요한 시각 |
 |---|---|---|
-| 공시 목록(공시번호, 분 단위 시각, 완전성) | KIND | 스냅샷 창 15:20~15:25 |
-| 종목 1분봉 | KIS `FHKST03010230` 또는 KRX 단독 등가 | 〃 |
-| 지수 1분봉 (KOSPI·KOSDAQ) | KIS 업종 분봉 또는 등가. **과거 일자 제공 여부는 미확인** | 〃 |
-| 시장조치 플래그 | KIND 시장조치 또는 KIS 현재가 상태 필드 | 〃 |
+| 공시 목록(공시번호, 분 단위 시각, 완전성) | KIND 오늘의 공시(`todaydisclosure.do`, "전체 N건"과 전 쪽 수집) | 스냅샷 창 15:20~15:25 |
+| 종목 1분봉 | 네이버 국내 분봉(KRX 단독, **당일·전일만 보관**) | 〃 |
+| 지수 1분봉 (KOSPI·KOSDAQ) | 네이버 지수 분봉. **당일만 제공**(지난 날짜는 빈 응답) | 〃. 놓치면 복구할 수 없다 |
+| 시장조치 플래그 | KIND 공시 목록의 종목 표시(관리종목·투자주의환기·투자경고 등) + 네이버 `tradeStopType`(거래정지) | 〃 |
 | 서킷브레이커 여부 | KRX 공지, 지수 시계열 | 〃 |
 | `daily` (전일 종가, 상한가, 상장 경과일) | KRX 공식 | D-0 00:00~15:25 |
-| 정산 값 (§3.3 표) | KRX 공식, 인증 체결량 | 장 마감 후, D+1 이후 (결정과 무관) |
+| 정산 값 (§3.3 표) | KRX OPEN API 일별매매정보(가격·총거래량), 네이버 분봉(15:30 봉, D+1 09:00 봉) | 장 마감 후, D+1 이후 (결정과 무관). 분봉은 이틀 안에 저장 |
+| NXT 프리마켓 (부 지표, §6) | 네이버 `overMarketPriceInfo` 스냅샷 | D+1 08:30:00, 08:49:30 |
 | 예외장 | `market_calendar.py`, KRX 공지 | 연초 |
 | 외부 추천 | 원문 캡처(발송 시각 포함) | 받는 즉시 |
 
@@ -306,6 +321,7 @@
 | 정산 행 | 덧붙임. 상태, 출처, 체결 확인값, 비용 격자, 보유 거래일 수 |
 | 검증 행 | 덧붙임. 15:25 이후 재조회 값과 스냅샷 값의 대조. 결정은 바꾸지 않는다 |
 | 외부 추천 행 | 종목, 발송 시각, 원문 위치, 시간 등급, 가상 정산 |
+| NXT 행 | 덧붙임. 랭크 1 종목의 D+1 NXT 대상 여부와 프리마켓 스냅샷(§6) |
 
 ## 5. 최소 관찰 증거와 판정 (고정)
 
@@ -329,7 +345,7 @@
 
 | 단계 | 증거 | 통과 조건 | 뜻 |
 |---|---|---|---|
-| **E0 절차** | 합성·회귀 사례 (§9) | 28사례 기대값 일치 | 부록 A 코드가 문서 규칙과 같다. **완료 (2026-11-25)** |
+| **E0 절차** | 합성·회귀 사례 (§9) | 30사례 기대값 일치 | 부록 A 코드가 문서 규칙과 같다. **완료 (2026-11-25, 12-02 수정 뒤 재실행)** |
 | **E1 입력 복구** | 실제 거래일 1일 | 입력 다섯 묶음이 스냅샷 창 안에 있다. 결정 기록이 15:25 안이다. 사후 공식 값과 대조했다 | 수집할 수 있다는 것만 뜻한다 |
 | **E2 수집 안정성** | 연속 20거래일 | `INVALID_INPUT + INPUT_MISSING + INDETERMINATE + INPUT_CHECK_ONLY + 파일 없음 ≤ 2일`. `UNFILLED`와 각 `PENDING`도 기록 | 표본을 셀 수 있다. 손익은 보지 않는다 |
 | **E3 판정** | 주 표본 `PICKED` 정산 값 **n = 50** | 아래 세 조건 모두 | 그림자 통과. PAPER는 별도 설계 |
@@ -400,6 +416,17 @@
   - 청산 시가가 KRX 공식이 아니다.
   - C2 등록 전 사례다.
 
+**NXT 프리마켓 매도 대비 (2026-12-02 추가, 기록만)**
+
+판정 매도는 KRX 시가 그대로다. 매도 방식을 NXT로 바꾸는 것은 C2가 끝난 뒤 C3에서 그 조건 하나만 바꿔 시험한다.
+- 대상: 정산이 `SETTLED`인 랭크 1 종목.
+- D+1 08:30:00과 08:49:30에 네이버 실시간 시세의 `overMarketPriceInfo`를 저장한다.
+  - 그 키가 없으면 그 종목은 NXT 대상이 아니다(`NXT_NOT_LISTED`). 12/02 실측: SK하이닉스 있음, 지니언스 없음.
+  - 기록 값: `tradingSessionType`, 현재가(`overPrice`), 시가(`openPrice`, 프리마켓 첫 체결로 본다), 고가·저가, 누적 거래량·거래대금.
+- 비교 값(미리 고정): 08:30 가격, 08:49:30 가격, 프리마켓 첫 체결가 각각에 대해 `gross_nxt = 가격 / close − 1`과 KRX 시가 `gross`의 차.
+- 08:49:30 스냅샷의 누적 거래대금이 20N 미만이면 `NXT_THIN`으로 표시한다.
+- 분봉이나 체결 이력은 받을 곳이 없다(§8.6). 스냅샷을 놓친 날은 `NXT_MISSING`이고 복구하지 않는다.
+
 **그 밖의 부 지표**
 - 지수 초과: `gross − (지수 D+1 시가 / 지수 D-0 종가 − 1)`.
 - 15:20 → 종가 변화: `close / p1520 − 1`.
@@ -420,16 +447,22 @@
 - **정산 수집**은 장 마감 후와 D+1 이후에 한다. 대상은 KRX 공식 값이 게시된 뒤의 종가, 인증 체결량, 시가, 기준가, 하한가다.
 - **검증 재조회**는 언제든 하되, 결정은 바꾸지 않는다.
 
-**KIS 호출 조건**
-- 앱키당 WS 세션은 1개다. 그래서 REST만 쓴다.
-- 트랙 A 진입 창(09:00~09:11)은 피한다.
-- 운영과 같은 앱키이므로 호출 예산 상한을 둔다.
+**KIS를 쓰지 않는다 (2026-12-02 결정).** 운영과 앱키·WS 세션·호출 한도를 나누지 않으려고, 입력은 네이버·KIND·KRX OPEN API에서만 받는다.
 
-**첫 확인 항목**
-- 지수 분봉의 과거 일자 제공 여부.
-- KIND 목록 완전성 근거(총건수).
-- KRX 공식 **정규장 한정** 거래량 또는 종가·시가 단일가 체결량을 얻을 수 있는지. 없으면 §3.3 (B)는 성립하지 않고 정산은 계속 `PENDING`이다.
-- KIS 분봉이 KRX 단독인지 NXT 통합인지.
+**저장 일정** (자료 보관 기간 때문에 정한다, §8.6)
+- D-0 15:20:00~15:25:00: 결정 스냅샷. 지수 분봉은 당일만 나오므로 이 창을 놓치면 그날은 복구할 수 없다.
+- D-0 장 마감 뒤 ~ D+1: 랭크 1~5 종목의 D-0 분봉 전부(15:30 봉 포함). 네이버는 당일·전일만 보관한다.
+- D+1 08:30:00 · 08:49:30: NXT 스냅샷(§6).
+- D+1 장 마감 뒤 ~ D+2: 랭크 1 종목의 D+1 분봉 전부(09:00 봉 포함). 지연 청산이 걸리면 해결될 때까지 날마다 저장한다.
+- KRX 일별매매정보: 게시된 뒤(대개 다음 날) D-0·D+1 값을 받는다.
+
+**첫 확인 항목 (결과는 §8.6)**
+- 지수 분봉의 과거 일자 제공 여부 → 당일만.
+- KIND 목록 완전성 근거(총건수) → 있음.
+- 종가·시가 단일가 체결량 → 종가는 15:30 봉으로 증명 가능, 시가는 따로 못 뽑아 상한값 확인(§3.6).
+- 분봉이 KRX 단독인지 → 네이버 분봉은 KRX 단독.
+- **남은 것(E1에서 확인):** 15:20~15:25에 14:49·15:19 봉이 실제로 확정돼 있는지, KIND 목록이 15:19 공시를 15:25 전에 보여 주는지,
+  KIND 표시 가운데 단기과열·투자위험·정리매매의 이름. 대응표에 없는 표시가 붙은 종목은 `flags=null`(미수집)로 둔다.
 
 ## 8. 저장 자료 점검 결과 (2026-11-25 실측, 읽기 전용)
 
@@ -516,11 +549,27 @@
 | 8 | KRX 거래일 달력 (11-20 이후) | 없음 | KIS 일봉(005930) |
 | 9 | 외부 추천 원문과 발송 시각 | 11/23 3종목, 시각 미확인 | 원문 캡처 |
 
-## 9. 합성·회귀 사례 점검 (E0, 2026-11-25 실행)
+### 8.6 자료 출처 실측 (2026-12-02 16:5x ~ 17:1x, 읽기 전용, KIS 호출 없음)
+
+| 입력 | 결과 |
+|---|---|
+| 지수 1분봉 (네이버) | 12/02 KOSPI 14:49 5,338.01 / 15:19 5,332.29, KOSDAQ 734.07 / 731.19. **11/20 · 10/02는 빈 응답** → 당일만 |
+| 종목 1분봉 (네이버) | 08:00~20:00으로 요청해도 09:00 봉부터 나온다(NXT 프리마켓 없음). 15:20~15:29 봉 없음. 15:30 봉 가격 = KRX 공식 종가(8/8). **12/01은 있고 11/20은 빈 응답** → 당일·전일만 |
+| 완전성 증명 (§3.3 B) | 12/01 8종목: 09:00~15:30 봉 합 + 15:31 뒤 봉 합 = KRX `ACC_TRDVOL`이 **7종목 정확히 일치**. SK하이닉스는 138,397주 모자람(시간외 대량매매로 추정, 미확인) |
+| 15:30 봉 (12/01) | 레인보우로보틱스 4,008주 × 584,000원 = 23.4억원 등. 종가 단일가로 본다 |
+| 시가 단일가 | 09:00 봉 시가 = KRX 공식 시가(8/8). 그러나 봉 거래량에 09:00:00~59 연속 매매가 섞여 단일가만 뽑을 수 없다 |
+| KIND 오늘의 공시 | 12/02 "전체 328건" 4쪽, 12/01 "전체 505건" 6쪽(100건씩). 행마다 `HH:MM`, 공시번호(14자리), 회사코드(종목코드 앞 5자리), 시장, 보고서명, 종목 표시. 지난 날짜도 조회된다 |
+| KIND 종목 표시 (12/01 400행) | 관리종목 21, 투자주의환기종목 14, 투자경고종목 5, 투자주의종목 41, 시총·주가미달상폐 8 등. 단기과열·투자위험·정리매매는 이날 안 보였다 |
+| NXT | 네이버 실시간 시세 `overMarketPriceInfo`(세션 종류, 현재가, 시가·고가·저가, 누적 거래량·대금). NXT 대상이 아니면 키가 없다(지니언스). 분봉 파라미터(`exchangeType`·`marketType`·`isNxt`)는 모두 KRX 봉만 돌려준다 → **NXT 이력 없음** |
+| KRX OPEN API | `basDd=20261201`은 12/02 17시에 게시돼 있었다(유가 935, 코스닥 1,836행). `20261202`는 0행 |
+
+- 참고(판정과 무관): 12/01 외부 목록 3종목에는 15:20 전 화이트리스트 공시가 없었다(안랩 투자경고 지정 20:00, 삼성생명 임원 지분 보고뿐).
+
+## 9. 합성·회귀 사례 점검 (E0, 2026-11-25 실행, 2026-12-02 재실행)
 
 **구현과 입력**
 - 부록 A의 `c2_rule.py`와 부록 B의 `c2_check.py`를 같은 폴더에 두고 실행했다.
-- 가짜 날짜(2099-01-05~02-02), 가짜 종목코드, 손으로 만든 입력 28사례다.
+- 가짜 날짜(2099-01-05~02-02), 가짜 종목코드, 손으로 만든 입력 30사례다(2026-12-02에 R13 · R13b를 더했다).
 - 네트워크, 파일 쓰기, 주문은 없다.
 
 **재현 방법** (저장소 루트, Git Bash):
@@ -532,7 +581,7 @@ awk '/^<!-- code:c2_check -->$/{f=1;next} f&&/^```python$/{g=1;next} g&&/^```$/{
 (cd /tmp/c2 && PYTHONIOENCODING=utf-8 python -I c2_check.py)
 ```
 
-**실제 실행 출력** (Python 3.12.10, 개발 트리 `.venv`):
+**실제 실행 출력** (Python 3.12.10, 개발 트리 `.venv`, 2026-12-02 재실행):
 
 ```
 [OK ] S01 20990105 PICKED pick=A100 sample=PRIMARY settle=SETTLED OPEN
@@ -563,8 +612,10 @@ awk '/^<!-- code:c2_check -->$/{f=1;next} f&&/^```python$/{g=1;next} g&&/^```$/{
 [OK ] R10 20990129 PICKED pick=K1 sample=PRIMARY settle=HELD_UNRESOLVED HALTED
 [OK ] R11 20990130 PICKED pick=J1 sample=INPUT_CHECK_ONLY settle=SETTLED OPEN disclosures:OUTSIDE_WINDOW,bars:OUTSIDE_WINDOW,index:OUTSIDE_WINDOW,flags:OUTSIDE_WINDOW
 [OK ] R12 20990202 NO_TRADE_NO_CATALYST pick=None sample=PRIMARY settle=NO_TRADE_NO_CATALYST
+[OK ] R13 20990129 PICKED pick=K1 sample=PRIMARY settle=SETTLED OPEN
+[OK ] R13b 20990129 PICKED pick=K1 sample=PRIMARY settle=HELD_UNRESOLVED OPEN_AUCTION_TOO_SMALL
 external S01: [('SAME_TIME', 'SETTLED', 1.4784, True), ('IN_AUCTION', 'SETTLED', 1.2278, True), ('AFTER_CLOSE', 'SETTLED', 1.2278, False), ('UNVERIFIED', 'SETTLED', 1.2278, False)]
-regression: ALL PASS (28 cases)
+regression: ALL PASS (30 cases)
 ```
 
 **리뷰 반례 재현.** 리뷰가 `96c25d1` 부록에서 찾은 반례 세 개를 그 부록 코드로 다시 돌렸다(부록 C). 셋 다 지적대로 잘못 나왔다.
@@ -609,6 +660,8 @@ auction volume None -> PICKED Q1 UNFILLED
 | R10 | 거래정지 → `HELD_UNRESOLVED` |
 | R7 | 4자리 반올림 RS가 같고(1.23) 창 거래대금은 M2가 크다. 정확한 RS로는 M1이 1위다(반올림 순위였다면 M2) |
 | R11 | 스냅샷이 15:20 전(15:19:59)에 받은 값이면 `INPUT_CHECK_ONLY`. 외부 추천 가상 정산도 체결량 미인증이면 쌍 비교에서 빠진다 |
+| R13 | 시가 단일가 체결량이 09:00 봉 상한값(`BAR_0900_UPPER_BOUND`)뿐이어도 기준을 넘으면 `SETTLED OPEN`, 정산 행에 출처가 남는다 |
+| R13b | 상한값도 기준 미달이면 단일가는 확실히 부족하다 → `HELD_UNRESOLVED` (`OPEN_AUCTION_TOO_SMALL`) |
 
 `sample_values` 단언으로 확인한 것:
 - 20거래일 안의 미해결 보유는 판정 보류(`DEFERRED_UNRESOLVED`)다.
@@ -620,8 +673,8 @@ auction volume None -> PICKED Q1 UNFILLED
 
 ## 10. 남은 관찰
 
-1. **사용자 승인.** 규칙(§3)과 판정(§5)을 이대로 고정할지 정한다. 승인일이 표본 자격의 시작이다.
-2. **수집기 설계(§7).** 첫 확인 항목 네 가지를 먼저 본다. 운영 트리 반영은 장 마감 후에만 한다.
+1. ~~**사용자 승인.**~~ **2026-12-02 승인.** 승인일이 표본 자격의 시작이다(§5.1).
+2. **수집기 설계(§7).** 첫 확인 항목은 2026-12-02에 봤다(§8.6). 남은 세 가지는 E1에서 본다. 운영 트리 반영은 없다(개발 트리 `scripts/`만).
 3. **E1:** 실제 1일. "수집 가능"만 뜻한다.
 4. **E2:** 연속 20거래일.
 5. **E3:** n = 50. 조기 중단은 n = 30에서 한 번 본다. 판정 전 실제 비용 요율의 출처를 적는다.
@@ -651,6 +704,19 @@ auction volume None -> PICKED Q1 UNFILLED
 - 외부 추천의 시간 등급은 주문 기회만 뜻한다고 밝혔다. 가상 정산도 같은 체결 기준을 쓴다. 11/23 내용은 `0edf389`에 맞췄다.
 - 09:00 분봉 종가는 시가가 아니라고 밝혔다.
 - RS 순위는 정확한 유리수로 비교한다(이전은 4자리 반올림). 타임스탬프는 `+09:00` 오프셋을 검증한다.
+
+**2026-12-02 (3)** 자료 출처 실측(§8.6)에 맞춘 실행 가능성 수정. 표본 0, 승인 전이다. **고르는 규칙(§3.2·§3.4·§3.5), 비용, 판정(§5)은 바꾸지 않았다.**
+- 소스: KIS 대신 네이버 분봉(종목·지수), KIND, KRX OPEN API. 운영과 앱키를 나누지 않는다(§3.3, §3.8, §7).
+- §3.3 (B) 완전성 증명을 "전 구간 분봉 합 = KRX 공식 총거래량"으로 바꿨다. 이전 기준(정규장 한정 공식 거래량)은 존재하지 않는 값이라
+  모든 거래가 `PENDING_AUCTION_DATA`로 남았을 것이다.
+- §3.6 시가 청산 확인에 `BAR_0900_UPPER_BOUND`를 더했다. 이전대로면 시가 단일가 체결량을 구할 수 없어 모든 거래가 `PENDING_EXIT`였고,
+  20거래일 뒤 −100%로 들어갔을 것이다. 상한값으로 통과한 건수는 따로 보고한다. 사용자가 두 방안(상한값 확인 / 규모 확인 생략) 가운데
+  상한값 확인을 골랐다.
+- §6에 NXT 프리마켓 매도 대비를 부 지표로 더했다(기록만). 사용자 제안에 따라, 판정 매도는 KRX 시가로 두고 NXT는 C3 후보로만 본다.
+- 부록 A `OPEN_CHECK_SOURCES`, 부록 B 회귀 사례 R13 · R13b를 더했다(§9 출력 갱신).
+
+**2026-12-02 (4) 승인.** 사용자가 (3)까지 반영한 문서를 승인했다. 표본 0. 이후 수정은 수집기·기록 형식·보고처럼 규칙이 아닌 부분만 하고,
+그런 수정이 어느 날 표본에 영향을 주면 그 날을 표시한다.
 
 ## 부록 A. 규칙 구현 (§9에서 실행한 `c2_rule.py`와 바이트 단위로 같다)
 
@@ -687,6 +753,8 @@ UNRESOLVED_LIMIT_SESSIONS = 20       # 진입 뒤 이 거래일 수가 지나도
 OFFICIAL_PRICE_SOURCES = {"KRX_OFFICIAL"}                          # KRX 정규장 공식 가격
 CERTIFIED_VOLUME_SOURCES = {"KRX_OFFICIAL_AUCTION", "KRX_ONLY_BARS_PROVEN"}
 DELAYED_EXIT_SOURCES = {"KRX_ONLY_BARS_PROVEN"}
+# 시가 단일가만의 체결량은 출처가 없다. 09:00 봉(단일가 + 그 분의 연속 매매)은 상한값이다(§3.6, 2026-12-02).
+OPEN_CHECK_SOURCES = CERTIFIED_VOLUME_SOURCES | {"BAR_0900_UPPER_BOUND"}
 
 WHITELIST = (
     "단일판매ㆍ공급계약체결", "단일판매·공급계약체결", "단일판매공급계약체결",
@@ -932,7 +1000,7 @@ def settle_ticker(s: dict | None) -> dict:
         return {"status": "PENDING_EXIT", "reason": "EXIT_STATE_UNKNOWN", "filled": True}
     opn = num(d1.get("open")) if d1.get("open_source") in OFFICIAL_PRICE_SOURCES else None
     oav = num(d1.get("open_auction_volume"), allow_zero=True) \
-        if d1.get("open_auction_volume_source") in CERTIFIED_VOLUME_SOURCES else None
+        if d1.get("open_auction_volume_source") in OPEN_CHECK_SOURCES else None
     exit_px, kind = None, None
     if not halted and opn is not None and opn > lower and oav is not None and oav * opn >= MIN_FILL_VALUE:
         exit_px, kind = opn, "OPEN"
@@ -956,6 +1024,7 @@ def settle_ticker(s: dict | None) -> dict:
             return {"status": st, "reason": why, "filled": True}
     gross = _pct(_ret(close, exit_px))
     return {"status": "SETTLED", "filled": True, "exit_kind": kind,
+            "open_volume_source": d1.get("open_auction_volume_source") if kind == "OPEN" else None,
             "entry": float(close), "exit": float(exit_px),
             "gross_pct": round(gross, 4), "net_pct": round(gross - COST_ASSUMPTION_PCT, 4),
             "grid": {f"c{c}_s{sl}": round(gross - c - sl, 4) for c in COST_GRID for sl in SLIP_GRID}}
@@ -1160,6 +1229,10 @@ R11 = day("20990130", [disc("J1", "자기주식취득결정", "2099-01-30T10:00:
           ext=[{"ticker": "J1", "sent_at": "2099-01-30T15:00:00+09:00"},
                {"ticker": "X9", "sent_at": "2099-01-30T15:00:00+09:00"}], avail="15:19:59")
 R12 = day("20990202", [], {})                                                  # 완전한 빈 목록
+R13 = copy.deepcopy(R10)                                                        # 09:00 봉 상한값으로 시가 청산
+R13["stocks"]["K1"]["d1"].update(halted=False, open_auction_volume_source="BAR_0900_UPPER_BOUND")
+R13b = copy.deepcopy(R13)                                                       # 상한값도 기준 미달 → 확실히 부족
+R13b["stocks"]["K1"]["d1"].update(open_auction_volume=19_000)
 
 EXPECT = {  # name: (screen status, pick, sample, settle status)
     "S01": (S01, "PICKED", "A100", "PRIMARY", "SETTLED"),
@@ -1190,6 +1263,8 @@ EXPECT = {  # name: (screen status, pick, sample, settle status)
     "R10": (R10, "PICKED", "K1", "PRIMARY", "HELD_UNRESOLVED"),
     "R11": (R11, "PICKED", "J1", "INPUT_CHECK_ONLY", "SETTLED"),
     "R12": (R12, "NO_TRADE_NO_CATALYST", None, "PRIMARY", "NO_TRADE_NO_CATALYST"),
+    "R13": (R13, "PICKED", "K1", "PRIMARY", "SETTLED"),
+    "R13b": (R13b, "PICKED", "K1", "PRIMARY", "HELD_UNRESOLVED"),
 }
 
 bad = 0
@@ -1219,6 +1294,9 @@ assert screen(R1b)["candidates"]["Q1"]["reason"] == "FLAGS_NOT_COLLECTED"
 assert settle(R2, screen(R2))["reason"] == "LIMIT_DOWN_OPEN"
 assert settle(R2b, screen(R2b))["exit_kind"] == "DELAYED"
 assert settle(R3b, screen(R3b))["reason"] == "AUCTION_TOO_SMALL"
+assert settle(R13, screen(R13))["open_volume_source"] == "BAR_0900_UPPER_BOUND"
+assert settle(R13b, screen(R13b))["reason"] == "OPEN_AUCTION_TOO_SMALL"
+assert settle(S01, screen(S01))["open_volume_source"] == "KRX_OFFICIAL_AUCTION"
 r7 = screen(R7)
 assert r7["candidates"]["M1"]["rs_pp_display"] == r7["candidates"]["M2"]["rs_pp_display"] == 1.23
 assert r7["ranked"] == ["M1", "M2"]   # 4자리 반올림으로는 동률 → 창 거래대금이면 M2가 1위였을 것
