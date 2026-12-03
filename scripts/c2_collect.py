@@ -45,7 +45,7 @@ from src.market_calendar import is_late_open  # noqa: E402
 KST = timezone(timedelta(hours=9))
 OUTPUT = ROOT / "data" / "c2"
 RULE_FILE = Path(rule.__file__)
-COLLECTOR_VERSION = "c2-collect-1"
+COLLECTOR_VERSION = "c2-collect-2"
 
 KIND_URL = "https://kind.krx.co.kr/disclosure/todaydisclosure.do"
 STOCK_MINUTE_URL = "https://api.stock.naver.com/chart/domestic/item/{code}/minute"
@@ -57,7 +57,10 @@ SESSION_PROBE = "005930"  # 장 상태(OPEN/CLOSE)를 볼 대표 종목
 UA = {"User-Agent": "Mozilla/5.0"}
 TIMEOUT = 5.0
 
-START = wall_time(15, 20, 3)  # 15:19 봉이 닫힌 뒤
+# 15:19 봉이 네이버에 다 올라온 뒤. 12/03 E1: 15:20:04에는 종목 18/20개가 15:18 봉까지만 있었고
+# KOSPI 15:19 봉도 덜 찬 값이었다(c2-collect-1 결함, 설계 문서 §6).
+# 결정 기록 마감 15:25:00 안에서 늦춘다.
+START = wall_time(15, 22, 0)
 EARLIEST = wall_time(15, 10, 0)  # 이보다 일찍 띄우면 거부(실수 방지)
 FETCH_STOP = wall_time(15, 24, 0)  # 이 뒤에는 후보를 더 받지 않는다(결정 기록 마감 15:25:00 여유)
 KIND_PAGE_SIZE = 100
@@ -343,6 +346,42 @@ def settle_input(
     return s
 
 
+def recheck(
+    day: dict[str, Any],
+    stock_bars: dict[str, list[dict[str, Any]]],
+    index_bars: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any]:
+    """입력 검증(문서 §3.1 INPUT_CHECK_ONLY).
+
+    장 마감 뒤 받은 완전한 분봉으로 같은 규칙을 다시 돌린다.
+    결정은 바꾸지 않는다. 스냅샷 값과 다른 종목·지수와 다시 돌린 결과만 남긴다."""
+    new = json.loads(json.dumps(day))
+    diffs: dict[str, Any] = {}
+    keys = ("p1450", "p1520", "window_value", "day_value")
+    for code, bars in stock_bars.items():
+        s = new["stocks"].get(code)
+        if not isinstance(s, dict):
+            continue
+        m = bar_metrics(bars)
+        got = {k: m[k] for k in keys}
+        before = {k: s.get(k) for k in keys}
+        if got != before:
+            diffs[code] = {
+                "snapshot": before,
+                "final": got,
+                "last_bar": [s.get("last_bar"), m["last_label"]],
+            }
+        s.update(got)
+    for name, bars in index_bars.items():
+        m = index_metrics(bars)
+        got = {"p1450": m["p1450"], "p1520": m["p1520"]}
+        if got != (new.get("index") or {}).get(name):
+            diffs[f"index:{name}"] = {"snapshot": (day.get("index") or {}).get(name), "final": got}
+        new.setdefault("index", {})[name] = got
+    d = rule.screen(new)
+    return {"diffs": diffs, "status": d["status"], "pick": d["pick"], "ranked": d["ranked"]}
+
+
 def nxt_summary(quote: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(quote, dict):
         return {"status": "NXT_MISSING"}
@@ -542,6 +581,7 @@ class Collector:
         }
 
         index, index_ok = {}, True
+        index_last: dict[str, str | None] = {}
         for name in ("KOSPI", "KOSDAQ"):
             bars = self._get(
                 f"index_{name}",
@@ -551,9 +591,14 @@ class Collector:
             m = index_metrics(bars if isinstance(bars, list) else [])
             index[name] = {"p1450": m["p1450"], "p1520": m["p1520"]}
             index_ok &= m["window_complete"]
+            index_last[name] = m["last_label"]
         day["index"] = index
         day["market_halt"] = False if index_ok else None
-        snap["index"] = {"source": "NAVER_INDEX_MINUTE", "available_at": self.clock().isoformat()}
+        snap["index"] = {
+            "source": "NAVER_INDEX_MINUTE",
+            "available_at": self.clock().isoformat(),
+            "last_labels": index_last,
+        }
 
         icons: dict[str, list[str]] = {}
         markets: dict[str, str | None] = {}
@@ -743,6 +788,8 @@ def cmd_capture(client: httpx.Client, d0: date, out: Path) -> int:
     if prev:
         codes.append(prev[1])
     c = Collector(client)
+    if isinstance(mine, dict) and not (out / ymd / "verify.json").exists():
+        verify_day(c, out, ymd, mine)
     for code in dict.fromkeys(codes):
         name = f"bars_full_{code}_{ymd}"
         if (out / ymd / "raw" / f"{name}.json").exists():
@@ -754,6 +801,64 @@ def cmd_capture(client: httpx.Client, d0: date, out: Path) -> int:
         else:
             print(name, "FAILED", file=sys.stderr)
     return 0
+
+
+def verify_day(c: Collector, out: Path, ymd: str, rec: dict[str, Any]) -> None:
+    """결정일 저녁: 후보 종목과 지수의 09:00 ~ 15:19 분봉을 다시 받아 스냅샷과 대조한다.
+
+    결정은 그대로 둔다.
+    지수 분봉은 당일만 나오므로 그날 안에 돌아야 지수까지 대조된다."""
+    day = rec.get("day") or {}
+    if day.get("session") != "REGULAR":
+        return
+    stock_bars, index_bars = {}, {}
+    for code, s in (day.get("stocks") or {}).items():
+        if s.get("market") not in ("KOSPI", "KOSDAQ"):
+            continue
+        body = c._get(
+            f"verify_bars_{code}",
+            STOCK_MINUTE_URL.format(code=code),
+            params={"startDateTime": f"{ymd}0900", "endDateTime": f"{ymd}1520"},
+        )
+        if isinstance(body, list):
+            stock_bars[code] = body
+    for name in ("KOSPI", "KOSDAQ"):
+        body = c._get(
+            f"verify_index_{name}",
+            INDEX_MINUTE_URL.format(index=name),
+            params={"startDateTime": f"{ymd}1440", "endDateTime": f"{ymd}1520"},
+        )
+        if isinstance(body, list) and body:
+            index_bars[name] = body
+    result = recheck(day, stock_bars, index_bars)
+    dec = rec.get("decision") or {}
+    result.update(
+        verified_at=c.clock().isoformat(),
+        decided=[dec.get("status"), dec.get("pick")],
+        same_pick=result["pick"] == dec.get("pick"),
+        index_checked=sorted(index_bars),
+    )
+    write_once(out / ymd / "verify.json", result)
+    print(
+        "verify",
+        ymd,
+        "same pick" if result["same_pick"] else "PICK DIFFERS",
+        len(result["diffs"]),
+        "diffs",
+    )
+
+
+def annotate(out: Path, ymd: str, sample: str, reason: str) -> Path:
+    """사용자 결정으로 그날 표본 취급을 덧붙인다.
+
+    문서 §11 (4): 수집기 결함이 표본에 영향을 준 날을 표시한다.
+    결정 파일은 그대로 두고 annotation.json을 한 번만 쓴다. report가 이 값을 쓴다."""
+    path = out / ymd / "annotation.json"
+    write_once(
+        path,
+        {"sample_override": sample, "reason": reason, "recorded_at": datetime.now(KST).isoformat()},
+    )
+    return path
 
 
 def cmd_nxt(client: httpx.Client, d1: date, slot: str, out: Path) -> int:
@@ -859,7 +964,10 @@ def report(out: Path) -> str:
     ]
     rows: list[dict[str, Any]] = []
     for ymd, rec in decisions(out):
-        dec = rec.get("decision") or {}
+        dec = dict(rec.get("decision") or {})
+        note = read_json(out / ymd / "annotation.json") or {}
+        if note.get("sample_override"):
+            dec["sample"] = f"{note['sample_override']}*"
         st = read_json(out / ymd / "settlement.json") or {}
         lines.append(
             f"| {ymd} | {dec.get('status')} | {dec.get('sample')} | {dec.get('pick') or ''} | "
@@ -871,6 +979,7 @@ def report(out: Path) -> str:
             rows.append(st)
     sv = rule.sample_values(rows, 50) if rows else {"status": "NO_SAMPLES"}
     lines.append("")
+    lines.append("`*` = annotation.json으로 표본 취급을 바꾼 날(사용자 결정)")
     lines.append(
         f"주 표본 PICKED {len(rows)}건 | 표본 상태: {json.dumps(sv, ensure_ascii=False)[:300]}"
     )
@@ -890,6 +999,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--slot", choices=sorted(NXT_SLOTS), required=True)
     p.add_argument("--date", help="YYYYMMDD (기본: 오늘)")
     sub.add_parser("report")
+    p = sub.add_parser("annotate", help="그날 표본 취급을 덧붙인다(사용자 결정만)")
+    p.add_argument("--date", required=True)
+    p.add_argument("--sample", choices=["EXCLUDED", "INPUT_CHECK_ONLY"], required=True)
+    p.add_argument("--reason", required=True)
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -907,6 +1020,9 @@ def main(argv: list[str] | None = None) -> int:
                 code = cmd_nxt(client, d, args.slot, args.out)
             elif args.cmd == "settle":
                 code = cmd_settle(client, args.out, args.date)
+            elif args.cmd == "annotate":
+                print(annotate(args.out, args.date, args.sample, args.reason))
+                code = 0
             else:
                 print(report(args.out))
                 code = 0

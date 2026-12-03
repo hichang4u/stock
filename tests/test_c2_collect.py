@@ -332,7 +332,7 @@ def test_decide_waits_for_1520_and_picks():
     clock = Clock("15:19:00")
     with httpx.Client(transport=transport(page)) as client:
         result = cc.Collector(client, clock=clock, sleep=clock.sleep).decide(D0)
-    assert clock.slept and abs(clock.slept[0] - 63) < 1
+    assert clock.slept and abs(clock.slept[0] - 180) < 1  # 15:19:00 → 15:22:00
     dec = result["decision"]
     assert (dec["status"], dec["pick"], dec["sample"], dec["sample_problems"]) == (
         "PICKED",
@@ -367,3 +367,43 @@ def test_decide_incomplete_kind_list_is_input_missing_and_holiday_skips():
     with httpx.Client(transport=transport(page)) as client:
         with pytest.raises(RuntimeError, match="too early"):
             cc.Collector(client, clock=clock, sleep=clock.sleep).decide(D0)
+
+
+def test_recheck_reports_changed_bars_without_touching_decision():
+    page = kind_page(
+        [kind_row("10:12", "20261203000100", "21759", "유가증권", "단일판매ㆍ공급계약체결")], 1
+    )
+    clock = Clock("15:21:00")
+    with httpx.Client(transport=transport(page)) as client:
+        rec = cc.Collector(client, clock=clock, sleep=clock.sleep).decide(D0)
+    late = [
+        bar("0900", 10_000, 600_000),
+        bar("1449", 10_000, 1_000),
+        bar("1450", 10_100, 60_000),
+        bar("1519", 9_900, 30_000),
+    ]
+    got = cc.recheck(rec["day"], {"217590": late}, {})
+    assert got["diffs"]["217590"]["final"]["p1520"] == "9900.0"
+    assert (got["status"], got["pick"]) == ("NO_TRADE_NO_PASS", None)  # 15:19 봉 하락 → 탈락
+    assert rec["decision"]["pick"] == "217590"  # 원래 결정은 그대로
+    same = cc.recheck(rec["day"], {}, {})
+    assert same["diffs"] == {} and same["pick"] == "217590"
+
+
+def test_annotation_overrides_sample_in_report(tmp_path):
+    from scripts.close_buy_echo import write_once
+
+    write_once(
+        tmp_path / "20261203" / "decision.json",
+        {
+            "day": {"session": "REGULAR"},
+            "decision": {"status": "PICKED", "pick": "A", "sample": "PRIMARY"},
+        },
+    )
+    write_once(tmp_path / "20261203" / "settlement.json", {"status": "SETTLED", "net_pct": 1.0})
+    assert "| 20261203 | PICKED | PRIMARY |" in cc.report(tmp_path)
+    cc.annotate(tmp_path, "20261203", "EXCLUDED", "collector defect")
+    text = cc.report(tmp_path)
+    assert "| 20261203 | PICKED | EXCLUDED* |" in text and "주 표본 PICKED 0건" in text
+    with pytest.raises(FileExistsError):
+        cc.annotate(tmp_path, "20261203", "EXCLUDED", "again")
