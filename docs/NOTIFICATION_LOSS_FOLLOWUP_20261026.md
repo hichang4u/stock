@@ -196,6 +196,7 @@
   알림 대상이 아니다(CRIT 500ms부터).
 - 12/01: `NOTIFICATION_RETRIED`·`NOTIFICATION_FAILED` 0건, 재시작 없음. 08:30 `TIME_SYNC_WARN`(+207.5ms)도 WARN이라 알림 대상이 아니다.
 - 12/02: `NOTIFICATION_RETRIED`·`NOTIFICATION_FAILED` 0건, 재시작 없음.
+- 12/03: `NOTIFICATION_RETRIED`·`NOTIFICATION_FAILED` 0건, 재시작 없음.
 
 ### 8.8 2026-11-09 — 실패한 매수 알림이 재시작으로 "확인 안 됨" 목록에서 사라졌다
 
