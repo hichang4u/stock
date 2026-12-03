@@ -406,7 +406,8 @@ def main(argv: list[str] | None = None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     snap = sub.add_parser("snapshot")
-    snap.add_argument("--date", type=date.fromisoformat, required=True)
+    snap.add_argument("--date", type=date.fromisoformat, default=None,
+                      help="YYYY-MM-DD (기본: 오늘. 작업 스케줄러는 날짜 없이 부른다)")
     snap.add_argument("--trial", action="store_true", help="0단계 확인용. 평가일로 세지 않는다")
     snap.add_argument("--out-dir", type=Path, default=OUTPUT)
     tru = sub.add_parser("truth")
@@ -421,6 +422,7 @@ def main(argv: list[str] | None = None) -> int:
 
     headers = {"User-Agent": "Mozilla/5.0"}
     if args.command == "snapshot":
+        args.date = args.date or datetime.now(KST).date()
         if args.date != datetime.now(KST).date() or args.date.weekday() >= 5:
             parser.error("snapshot runs live on today's weekday only")
         out_dir = args.out_dir / "trial" if args.trial else args.out_dir
