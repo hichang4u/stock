@@ -199,6 +199,8 @@
 - 12/03: `NOTIFICATION_RETRIED`·`NOTIFICATION_FAILED` 0건, 재시작 없음.
 - 12/04: `NOTIFICATION_RETRIED`·`NOTIFICATION_FAILED` 0건, 재시작 없음.
 - 12/07: `NOTIFICATION_RETRIED`·`NOTIFICATION_FAILED` 0건, 재시작 없음. 프로브의 텔레그램 TCP 실패 1(14:58:54)·느린 연결 4는 알림이 없던 시각이다.
+- 12/08: `NOTIFICATION_RETRIED`·`NOTIFICATION_FAILED` 0건, 장중 재시작 없음(16:16 재부팅은 로그 종료 뒤). 프로브 텔레그램 느린 연결 5
+  (최대 14:32:34 7,271ms), 실패 0.
 
 ### 8.8 2026-11-09 — 실패한 매수 알림이 재시작으로 "확인 안 됨" 목록에서 사라졌다
 
