@@ -9,7 +9,8 @@ KIS·운영 트리·주문 경로를 쓰지 않는다. 소스는 네이버 분�
 하위 명령 (시각은 KST, 기본 날짜는 오늘)
   decide  [--date D]           D 15:20:00~15:25:00 결정 스냅샷
                                (15:19에 띄우면 15:20:03까지 기다린다)
-  capture [--date D]           D 장 마감 뒤: D 랭크 1~5와 직전 결정일 랭크 1의 D 분봉 전부 저장
+  capture [--date D]           D 장 마감 뒤: D 랭크 1~5와 직전 결정일 랭크 1의 D 분봉 전부 저장.
+                               이어서 지난 날짜 분봉이 KRX 공식 거래량과 다르면 다시 받는다
   nxt     --slot 0830|0849     직전 결정일 랭크 1의 NXT 프리마켓 스냅샷 (08:30:00 / 08:49:30)
   settle  [--date D]           KRX 공식 값이 게시된 결정일들을 정산 (D를 주면 그날만)
   report                       결정·정산 표와 판정 표본 상태
@@ -21,6 +22,7 @@ import argparse
 import hashlib
 import html
 import json
+import os
 import re
 import sys
 import time as _time
@@ -45,7 +47,7 @@ from src.market_calendar import is_late_open  # noqa: E402
 KST = timezone(timedelta(hours=9))
 OUTPUT = ROOT / "data" / "c2"
 RULE_FILE = Path(rule.__file__)
-COLLECTOR_VERSION = "c2-collect-2"
+COLLECTOR_VERSION = "c2-collect-3"
 
 KIND_URL = "https://kind.krx.co.kr/disclosure/todaydisclosure.do"
 STOCK_MINUTE_URL = "https://api.stock.naver.com/chart/domestic/item/{code}/minute"
@@ -67,6 +69,9 @@ KIND_PAGE_SIZE = 100
 KIND_MAX_PAGES = 20
 NXT_SLOTS = {"0830": wall_time(8, 30, 0), "0849": wall_time(8, 49, 30)}
 MAX_WAIT_SEC = 900
+# 지난 분봉을 다시 받아 볼 기간(달력일).
+# 12/10에 5거래일 전은 나왔고, 12/02에 8거래일 전은 빈 응답이었다.
+REPAIR_DAYS = 14
 
 # KIND 종목 표시 → C2 시장조치 플래그. 무해 표시는 무시한다.
 # 대응표에 없는 표시가 붙으면 그 종목은 미수집(None)으로 둔다.
@@ -778,19 +783,25 @@ def cmd_decide(client: httpx.Client, d0: date, out: Path) -> int:
     return 0
 
 
-def cmd_capture(client: httpx.Client, d0: date, out: Path) -> int:
-    ymd = d0.strftime("%Y%m%d")
-    codes: list[str] = []
+def wanted_codes(out: Path, ymd: str) -> list[str]:
+    """그날 분봉 전부가 필요한 종목: 그날 랭크 1~5와 직전 결정일 랭크 1."""
     mine = read_json(out / ymd / "decision.json")
+    codes: list[str] = []
     if isinstance(mine, dict):
         codes += (mine.get("decision") or {}).get("ranked") or []
     prev = previous_pick(out, ymd)
     if prev:
         codes.append(prev[1])
+    return list(dict.fromkeys(codes))
+
+
+def cmd_capture(client: httpx.Client, d0: date, out: Path) -> int:
+    ymd = d0.strftime("%Y%m%d")
+    mine = read_json(out / ymd / "decision.json")
     c = Collector(client)
     if isinstance(mine, dict) and not (out / ymd / "verify.json").exists():
         verify_day(c, out, ymd, mine)
-    for code in dict.fromkeys(codes):
+    for code in wanted_codes(out, ymd):
         name = f"bars_full_{code}_{ymd}"
         if (out / ymd / "raw" / f"{name}.json").exists():
             continue
@@ -800,7 +811,68 @@ def cmd_capture(client: httpx.Client, d0: date, out: Path) -> int:
             print(name, len(body), "bars")
         else:
             print(name, "FAILED", file=sys.stderr)
+    repair_bars(c, client, out, d0)
     return 0
+
+
+def repair_bars(c: Collector, client: httpx.Client, out: Path, today: date) -> None:
+    """지난 결정일 분봉의 거래량 합이 KRX 공식 값과 다르거나 파일이 없으면 다시 받는다.
+
+    18:20에는 시간외 봉(~19:59)이 덜 나와 완전성 증명이 깨진다
+    (docs/C2_EVENING_CAPTURE_FOLLOWUP_20261210.md).
+    다시 받은 봉이 공식 값과 정확히 같을 때만 바꾸고, 원래 파일은 .partial.json으로 남긴다."""
+    first = (today - timedelta(days=REPAIR_DAYS)).strftime("%Y%m%d")
+    last = today.strftime("%Y%m%d")
+    for ymd, rec in decisions(out):
+        if not (first <= ymd < last) or (rec.get("day") or {}).get("session") != "REGULAR":
+            continue
+        codes = wanted_codes(out, ymd)
+        if not codes:
+            continue
+        try:
+            rows = krx_rows(client, ymd)
+        except httpx.HTTPError as exc:
+            print("repair", ymd, "KRX error", type(exc).__name__, file=sys.stderr)
+            continue
+        official = {r["ISU_CD"]: r.get("ACC_TRDVOL") for r in rows or []}
+        for code in codes:
+            path = out / ymd / "raw" / f"bars_full_{code}_{ymd}.json"
+            old = read_json(path)
+            if code not in official or bars_complete(old or [], official[code]):
+                continue
+            body = c.bars_full(code, ymd)
+            if not isinstance(body, list) or not bars_complete(body, official[code]):
+                print("repair", path.name, "NOT PROVEN", file=sys.stderr)
+                continue
+            replaced = replace_raw(path, body)
+            append_index(
+                out,
+                {
+                    "day": ymd,
+                    "file": f"raw/{path.name}",
+                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                    "replaced_sha256": replaced,
+                    "collector": COLLECTOR_VERSION,
+                    "recorded_at": c.clock().isoformat(),
+                },
+            )
+            print("repair", path.name, len(old or []), "->", len(body), "bars")
+
+
+def replace_raw(path: Path, payload: Any) -> str | None:
+    """원래 파일을 .partial.json으로 남기고 바꾼다. 원래 파일의 SHA-256(없었으면 None)."""
+    if not path.exists():
+        write_once(path, payload)
+        return None
+    before = path.read_bytes()
+    keep = path.with_name(f"{path.stem}.partial.json")
+    if not keep.exists():
+        keep.write_bytes(before)
+    fresh = path.with_name(f"{path.stem}.new")
+    fresh.unlink(missing_ok=True)
+    write_once(fresh, payload)
+    os.replace(fresh, path)
+    return hashlib.sha256(before).hexdigest()
 
 
 def verify_day(c: Collector, out: Path, ymd: str, rec: dict[str, Any]) -> None:

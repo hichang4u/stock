@@ -407,3 +407,112 @@ def test_annotation_overrides_sample_in_report(tmp_path):
     assert "| 20261203 | PICKED | EXCLUDED* |" in text and "주 표본 PICKED 0건" in text
     with pytest.raises(FileExistsError):
         cc.annotate(tmp_path, "20261203", "EXCLUDED", "again")
+
+
+def put_decision(out, day, ranked, session="REGULAR"):
+    cc.write_once(
+        out / day / "decision.json",
+        {
+            "day": {"session": session},
+            "decision": {
+                "status": "PICKED" if ranked else "NO_TRADE_NO_PASS",
+                "pick": ranked[0] if ranked else None,
+                "ranked": ranked,
+                "sample": "PRIMARY",
+            },
+        },
+    )
+
+
+def repair_setup(monkeypatch, volumes, full):
+    """volumes: {날짜: {종목: 공식 거래량}}, full: {(종목, 날짜): 지금 받는 분봉}."""
+    asked = []
+
+    def handler(request):
+        code = request.url.path.split("/")[-2]
+        day = request.url.params["startDateTime"][:8]
+        asked.append((code, day))
+        return httpx.Response(200, json=full.get((code, day), []))
+
+    def krx(_client, day):
+        if day not in volumes:
+            return None
+        return [{"ISU_CD": c, "ACC_TRDVOL": str(v)} for c, v in volumes[day].items()]
+
+    monkeypatch.setattr(cc, "krx_rows", krx)
+    return httpx.Client(transport=httpx.MockTransport(handler)), asked
+
+
+def test_capture_replaces_truncated_bars_of_past_days(tmp_path, monkeypatch):
+    """12/10 티켓: 18:20에 받은 분봉은 시간외(~19:59)가 빠져 공식 거래량과 맞지 않는다."""
+    early = [bar("0900", 100, 10), bar("1530", 100, 5), bar("1818", 100, 1)]
+    full = [*early, bar("1959", 100, 4)]
+    put_decision(tmp_path, "20261203", ["111110", "222220"])
+    put_decision(tmp_path, "20261204", [])
+    cc.save_raw(tmp_path / "20261203", "bars_full_111110_20261203.json", early)  # 잘림
+    cc.save_raw(tmp_path / "20261203", "bars_full_222220_20261203.json", full)  # 온전함
+    client, asked = repair_setup(
+        monkeypatch,
+        {"20261203": {"111110": 20, "222220": 20}},
+        {("111110", "20261203"): full, ("111110", "20261204"): early},
+    )
+    assert cc.cmd_capture(client, date(2026, 12, 4), tmp_path) == 0
+    raw = tmp_path / "20261203" / "raw"
+    assert cc.read_json(raw / "bars_full_111110_20261203.json") == full
+    assert cc.read_json(raw / "bars_full_111110_20261203.partial.json") == early  # 원본 보존
+    assert ("222220", "20261203") not in asked  # 맞는 파일은 다시 받지 않는다
+    # 그날 것은 평소대로 저장한다(공식 값이 아직 없다)
+    today = tmp_path / "20261204" / "raw" / "bars_full_111110_20261204.json"
+    assert cc.read_json(today) == early
+    line = (tmp_path / "index.jsonl").read_text(encoding="utf-8").splitlines()[-1]
+    assert '"replaced_sha256"' in line and "bars_full_111110_20261203.json" in line
+    # 다시 돌려도 더 받지 않는다
+    asked.clear()
+    cc.cmd_capture(client, date(2026, 12, 4), tmp_path)
+    assert asked == []
+
+
+def test_repair_fills_missing_file_for_next_day_of_pick(tmp_path, monkeypatch):
+    """저녁 실행이 빠져 파일이 아예 없는 날도 채운다(직전 선정 종목의 다음 날 분봉 포함)."""
+    full = [bar("0900", 100, 10, day="20261204"), bar("1959", 100, 4, day="20261204")]
+    put_decision(tmp_path, "20261203", ["111110"])
+    put_decision(tmp_path, "20261204", [])
+    client, _ = repair_setup(
+        monkeypatch, {"20261204": {"111110": 14}}, {("111110", "20261204"): full}
+    )
+    cc.repair_bars(cc.Collector(client), client, tmp_path, date(2026, 12, 7))
+    path = tmp_path / "20261204" / "raw" / "bars_full_111110_20261204.json"
+    assert cc.read_json(path) == full
+    assert not path.with_name("bars_full_111110_20261204.partial.json").exists()
+
+
+@pytest.mark.parametrize("now", [[], [bar("0900", 100, 10), bar("1959", 100, 7)]])
+def test_repair_keeps_original_when_refetch_does_not_prove(tmp_path, monkeypatch, now):
+    """다시 받아도 공식 값과 다르면(시간외 대량매매, 보관 기간 지남) 원래 파일을 그대로 둔다."""
+    early = [bar("0900", 100, 10)]
+    put_decision(tmp_path, "20261203", ["111110"])
+    cc.save_raw(tmp_path / "20261203", "bars_full_111110_20261203.json", early)
+    client, _ = repair_setup(
+        monkeypatch, {"20261203": {"111110": 20}}, {("111110", "20261203"): now}
+    )
+    cc.repair_bars(cc.Collector(client), client, tmp_path, date(2026, 12, 4))
+    raw = tmp_path / "20261203" / "raw"
+    assert [p.name for p in raw.iterdir()] == ["bars_full_111110_20261203.json"]
+    assert cc.read_json(raw / "bars_full_111110_20261203.json") == early
+
+
+def test_repair_skips_old_days_unposted_days_and_survives_krx_error(tmp_path, monkeypatch):
+    for day in ("20261110", "20261203", "20261204"):
+        put_decision(tmp_path, day, ["111110"])
+    client, asked = repair_setup(monkeypatch, {}, {})
+    seen = []
+
+    def krx(_client, day):
+        seen.append(day)
+        if day == "20261203":
+            raise httpx.ConnectError("down")
+        return None
+
+    monkeypatch.setattr(cc, "krx_rows", krx)
+    cc.repair_bars(cc.Collector(client), client, tmp_path, date(2026, 12, 7))
+    assert seen == ["20261203", "20261204"] and asked == []
