@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from typing import Any
 
 import httpx
 import pytest
@@ -109,7 +110,7 @@ def test_recheck_recovers_only_missing_minutes_without_changing_first_snapshot()
 
     complete = [bar("1449"), bar("1519")]
     initial_rows = [bar("1449")]
-    first = {
+    first: dict[str, Any] = {
         "date": DAY.isoformat(),
         "mode": "LIVE_SOURCE_CHECK",
         "finished_at": instant("15:20:33").isoformat(),
