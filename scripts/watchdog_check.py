@@ -14,6 +14,14 @@ PID 파일은 쓰지 않는다. main.py가 락을 잡은 뒤 스스로 쓴다.
 작업 스케줄러는 stdout을 버리므로 판단을 data/logs/watchdog_<날짜>.log에도
 남긴다. 재기동 창 안에서만 남긴다 — 1분 간격이라 하루 종일 남기면 1,440줄이
 쌓이는데, 확인할 값어치가 있는 구간은 창 안이다.
+
+**봇은 창 없이 띄운다**(`CREATE_NO_WINDOW`, 2026-12-14 결정 나). 예전에는
+`CREATE_NEW_CONSOLE`로 바탕화면에 검은 창을 띄웠다. 사용자가 그 창을 닫아 봇이
+기록 없이 두 번 죽었고(12/13 ~ 14, 12/14 15:29 ~ 15:47), 보유 중 루프 정지는
+모두 이 창으로 뜬 프로세스에서 났다(11/12, 11/16, 12/14). 봇 로거는 줄마다 콘솔에도
+동기로 쓰므로, 창 안을 클릭한 빠른 편집 모드가 루프를 세운다(추정).
+`docs/BOT_CONSOLE_STALL_FOLLOWUP_20261214.md`. 출력은 `restart_main.ps1`처럼 파일로 보낸다.
+다만 덧붙여 쓴다 — 죽은 프로세스의 마지막 출력(예외 추적)이 다음 기동에 지워지면 안 된다.
 """
 
 import msvcrt
@@ -34,6 +42,11 @@ PID_FILE = ROOT / "main.pid"
 MAIN_SCRIPT = ROOT / "main.py"
 LOG_DIR = ROOT / "data" / "logs"
 PYTHON = ROOT / ".venv" / "Scripts" / "python.exe"
+
+# 창 없이 띄운 봇의 표준 출력·오류. 이 크기를 넘으면 기동 전에 .old로 한 번 돌린다.
+STDOUT_LOG_NAME = "main_watchdog_stdout.log"
+STDERR_LOG_NAME = "main_watchdog_stderr.log"
+SPAWN_LOG_ROTATE_BYTES = 20 * 1024 * 1024
 
 # 재기동 창. 상한만 있으면 새벽 3시에도 봇을 띄운다.
 # 하한은 main.py가 스스로 도는 시각(08:29 전후)보다 조금 앞에 둔다.
@@ -82,13 +95,33 @@ def should_restart_at(now: datetime) -> bool:
     return RESTART_WINDOW_START <= (now.hour, now.minute) < RESTART_WINDOW_END
 
 
-def _spawn() -> int:
+def _rotate_if_large(path: Path) -> None:
+    """덧붙여 쓰는 출력 파일이 한없이 커지지 않게 한 세대만 남긴다."""
+    try:
+        if path.stat().st_size > SPAWN_LOG_ROTATE_BYTES:
+            path.replace(path.with_name(path.name + ".old"))
+    except OSError:
+        pass
+
+
+def _spawn(log_dir: Path = LOG_DIR, popen=subprocess.Popen) -> int:
+    """main.py를 창 없이 띄운다. 표준 출력·오류는 log_dir의 파일에 덧붙인다."""
     python_exe = str(PYTHON) if PYTHON.exists() else sys.executable
-    proc = subprocess.Popen(
-        [python_exe, str(MAIN_SCRIPT)],
-        cwd=str(ROOT),
-        creationflags=subprocess.CREATE_NEW_CONSOLE,
-    )
+    log_dir.mkdir(parents=True, exist_ok=True)
+    out_path = log_dir / STDOUT_LOG_NAME
+    err_path = log_dir / STDERR_LOG_NAME
+    _rotate_if_large(out_path)
+    _rotate_if_large(err_path)
+    # 핸들은 자식이 물려받는다. 부모 쪽 사본은 띄운 뒤 닫아도 된다.
+    with open(out_path, "ab") as out, open(err_path, "ab") as err:
+        proc = popen(
+            [python_exe, str(MAIN_SCRIPT)],
+            cwd=str(ROOT),
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=err,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
     return proc.pid
 
 

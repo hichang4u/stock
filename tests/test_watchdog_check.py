@@ -334,3 +334,56 @@ def test_default_release_check_consults_the_real_tree_role():
         watchdog_check.ROOT, tree_role.read_role(watchdog_check.ROOT)
     )
     assert watchdog_check._default_release_check() == expected
+
+
+class _FakeProc:
+    pid = 4321
+
+
+def test_spawn_starts_the_bot_without_a_window(tmp_path):
+    """콘솔 창을 띄우지 않는다. 사용자가 창을 닫아 봇이 죽었다(2026-12-14)."""
+    import subprocess
+
+    seen = {}
+
+    def fake_popen(args, **kwargs):
+        seen["args"] = args
+        seen.update(kwargs)
+        seen["stdout_name"] = kwargs["stdout"].name
+        seen["stderr_name"] = kwargs["stderr"].name
+        return _FakeProc()
+
+    pid = watchdog_check._spawn(log_dir=tmp_path, popen=fake_popen)
+
+    assert pid == 4321
+    assert seen["creationflags"] == subprocess.CREATE_NO_WINDOW
+    assert not seen["creationflags"] & subprocess.CREATE_NEW_CONSOLE
+    assert seen["stdin"] == subprocess.DEVNULL
+    assert seen["stdout_name"] == str(tmp_path / watchdog_check.STDOUT_LOG_NAME)
+    assert seen["stderr_name"] == str(tmp_path / watchdog_check.STDERR_LOG_NAME)
+    assert seen["args"][-1] == str(watchdog_check.MAIN_SCRIPT)
+
+
+def test_spawn_appends_so_the_dead_process_output_survives(tmp_path):
+    """죽은 프로세스의 마지막 출력(예외 추적)이 다음 기동에 지워지면 안 된다."""
+    err = tmp_path / watchdog_check.STDERR_LOG_NAME
+    err.write_bytes(b"Traceback from the previous run\n")
+
+    def fake_popen(args, **kwargs):
+        assert kwargs["stderr"].mode == "ab"
+        return _FakeProc()
+
+    watchdog_check._spawn(log_dir=tmp_path, popen=fake_popen)
+
+    assert err.read_bytes() == b"Traceback from the previous run\n"
+
+
+def test_spawn_rotates_an_oversized_output_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(watchdog_check, "SPAWN_LOG_ROTATE_BYTES", 10)
+    out = tmp_path / watchdog_check.STDOUT_LOG_NAME
+    out.write_bytes(b"x" * 11)
+
+    watchdog_check._spawn(log_dir=tmp_path, popen=lambda args, **kw: _FakeProc())
+
+    assert (tmp_path / (watchdog_check.STDOUT_LOG_NAME + ".old")).read_bytes() == b"x" * 11
+    assert out.read_bytes() == b""
