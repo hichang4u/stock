@@ -1082,6 +1082,9 @@ def main(argv: list[str] | None = None) -> int:
     d = datetime.strptime(args.date, "%Y%m%d").date() if getattr(args, "date", None) else today
     started = datetime.now(KST).isoformat()
     code, error = 1, None
+    # 작업 스케줄러(pythonw)에는 stderr가 없어 경고 줄이 사라진다. 실행 기록에 함께 남긴다.
+    tee = _StderrTee(sys.stderr)
+    sys.stderr = tee  # type: ignore[assignment]
     try:
         with httpx.Client() as client:
             if args.cmd == "decide":
@@ -1102,6 +1105,7 @@ def main(argv: list[str] | None = None) -> int:
         error = traceback.format_exc()[-2000:]
         raise
     finally:
+        sys.stderr = tee.target
         # 작업 스케줄러(pythonw)에서는 콘솔이 없으므로 실행마다 한 줄을 남긴다.
         if args.cmd != "report":
             append_run(
@@ -1114,9 +1118,31 @@ def main(argv: list[str] | None = None) -> int:
                     "finished_at": datetime.now(KST).isoformat(),
                     "exit": code,
                     "error": error,
+                    "stderr": tee.text()[-4000:] or None,
                 },
             )
     return code
+
+
+class _StderrTee:
+    """stderr에 쓴 글을 모으고, 원래 stderr가 있으면(콘솔 실행) 그대로 내보낸다."""
+
+    def __init__(self, target: Any) -> None:
+        self.target = target
+        self._parts: list[str] = []
+
+    def write(self, s: str) -> int:
+        self._parts.append(s)
+        if self.target is not None:
+            self.target.write(s)
+        return len(s)
+
+    def flush(self) -> None:
+        if self.target is not None:
+            self.target.flush()
+
+    def text(self) -> str:
+        return "".join(self._parts)
 
 
 def append_run(out: Path, entry: dict[str, Any]) -> None:

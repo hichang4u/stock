@@ -516,3 +516,33 @@ def test_repair_skips_old_days_unposted_days_and_survives_krx_error(tmp_path, mo
     monkeypatch.setattr(cc, "krx_rows", krx)
     cc.repair_bars(cc.Collector(client), client, tmp_path, date(2026, 12, 7))
     assert seen == ["20261203", "20261204"] and asked == []
+
+
+@pytest.mark.parametrize("pythonw", [True, False])
+def test_main_keeps_stderr_lines_in_run_log(tmp_path, monkeypatch, capsys, pythonw):
+    """작업 스케줄러는 pythonw로 돌아 stderr가 없다.
+    'repair ... NOT PROVEN' 같은 줄을 runs.jsonl에 남긴다(C2 저녁 수집 티켓 6절 선택지 라)."""
+    import json
+    import sys
+
+    def fake_capture(_client, _d, _out):
+        print("repair bars_full_111110_20261203.json NOT PROVEN", file=sys.stderr)
+        return 0
+
+    monkeypatch.setattr(cc, "cmd_capture", fake_capture)
+    if pythonw:
+        monkeypatch.setattr(sys, "stderr", None)
+    assert cc.main(["--out", str(tmp_path), "capture", "--date", "20261204"]) == 0
+    run = json.loads((tmp_path / "runs.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert run["stderr"] == "repair bars_full_111110_20261203.json NOT PROVEN\n"
+    if not pythonw:
+        assert "NOT PROVEN" in capsys.readouterr().err  # 콘솔 실행은 전처럼 보인다
+
+
+def test_main_run_log_has_no_stderr_when_quiet(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setattr(cc, "cmd_capture", lambda *_a: 0)
+    cc.main(["--out", str(tmp_path), "capture", "--date", "20261204"])
+    run = json.loads((tmp_path / "runs.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert run["stderr"] is None
