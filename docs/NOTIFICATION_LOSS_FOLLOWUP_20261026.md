@@ -206,6 +206,7 @@
 - 12/11: NOTIFICATION_RETRIED·NOTIFICATION_FAILED 0건, 장중 재시작 없음. 프로브 텔레그램 실패 0 · 느린 연결 3(최대 3,291ms).
 - 12/14: NOTIFICATION_RETRIED·NOTIFICATION_FAILED 0건, 장중 재시작 없음. 15:29 이후 봇 프로세스 사라짐(알림 대상 아님). 프로브 텔레그램 느린 연결 2(최대 7,250ms).
 - 12/15: NOTIFICATION_RETRIED·NOTIFICATION_FAILED 0건, 장중 재시작 없음. 프로브 텔레그램 실패 1(timeout), 느린 연결 1(최대 7,238ms).
+- 12/16: NOTIFICATION_RETRIED·NOTIFICATION_FAILED 0건, 장중 재시작 없음. 프로브 텔레그램 실패 0, 느린 연결 4(최대 7,285ms).
 
 ### 8.8 2026-11-09 — 실패한 매수 알림이 재시작으로 "확인 안 됨" 목록에서 사라졌다
 
