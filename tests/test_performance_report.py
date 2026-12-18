@@ -94,7 +94,8 @@ def test_first_trade_wait_opens_its_own_segment():
     parser = TRACK_A_SEGMENTS[names.index("파서 수정 후")]
     wait = TRACK_A_SEGMENTS[names.index("첫 체결 대기")]
     notice = TRACK_A_SEGMENTS[names.index("통보 체결 확정")]
-    late_open = TRACK_A_SEGMENTS[-1]
+    late_open = TRACK_A_SEGMENTS[names.index("10시 개장일 진입 생략")]
+    high_gap = TRACK_A_SEGMENTS[-1]
     assert parser["end"] == "20261027"
     assert wait["start"] == "20261028" and wait["end"] == "20261106"
     assert len(wait["changed"]) == 1 and "F3_FIRST_TRADE_WAIT_UNTIL_SEC" in wait["changed"][0]
@@ -105,9 +106,15 @@ def test_first_trade_wait_opens_its_own_segment():
 
     # 2026-11-19 결정(11/20 적용 가정): 10시 개장일에는 진입하지 않는다.
     assert late_open["name"] == "10시 개장일 진입 생략"
-    assert late_open["start"] == "20261120" and late_open["end"] is None
+    assert late_open["start"] == "20261120" and late_open["end"] == "20261218"
     assert len(late_open["changed"]) == 1 and "market_calendar" in late_open["changed"][0]
-    assert current_segment() is late_open
+
+    # 2026-12-18 결정(12/21 적용 가정): 갭 8~10% 구간의 대금 하한 10억 → 1억.
+    assert high_gap["name"] == "고갭 대금 1억"
+    assert high_gap["start"] == "20261221" and high_gap["end"] is None
+    assert len(high_gap["changed"]) == 1
+    assert "F1_HIGH_GAP_MIN_EXPECTED_AMOUNT" in high_gap["changed"][0]
+    assert current_segment() is high_gap
 
 
 def test_main_writes_a_run_and_returns_zero(tmp_path, capsys):

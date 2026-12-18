@@ -220,6 +220,9 @@ async def test_open_boundary_observes_prepared_tickers_without_trading(
     monkeypatch.setenv("PAPER_FAST_PROBE_DIR", str(tmp_path))
     monkeypatch.setenv("PAPER_FAST_PROBE_OPEN_OFFSET_MS", "300")
     monkeypatch.setattr(probe, "datetime", FixedDateTime)
+    # 고갭 거부 경로를 시험하려고 옛 하한(10억)을 쓴다. 2026-12-18부터 기본값은 일반 하한과
+    # 같은 1억이라, 기본값으로는 고갭 대금 거부보다 일반 대금 거부가 먼저 걸린다.
+    monkeypatch.setattr(probe.f1_selector, "HIGH_GAP_MIN_EXPECTED_AMOUNT", 1_000_000_000)
     probe._prepared_tickers = ["006340", "477850", "439960"]
     get = AsyncMock(
         return_value={
@@ -228,7 +231,8 @@ async def test_open_boundary_observes_prepared_tickers_without_trading(
             "output": [
                 _multi_row("006340", "대원전선", 14500, 13730, ask=14510),
                 _multi_row("477850", "마키나락스", 25200, 24250, ask=25250),
-                # 갭 8.18%·예상 대금 7.7억: 고갭 대금 하한(10억) 미달로 그림자 후보에서 빠진다.
+                # 갭 8.18%·예상 대금 7.7억: 위에서 둔 고갭 대금 하한(10억) 미달로
+                # 그림자 후보에서 빠진다.
                 _multi_row("439960", "코스모로보틱스", 15480, 14310, expected_qty=50000, ask=15490),
             ],
         }

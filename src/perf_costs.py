@@ -45,8 +45,13 @@ TRACK_A_SEGMENTS: list[dict] = [
      "changed": ["모의 23필드 체결 통보를 장부에 써서 진입 체결을 조회보다 먼저 확정한다"]},
     # 11/19 장 마감 후 승격을 가정한 경계. 승격일이 밀리면 이 경계도 옮긴다.
     # docs/DAILY_LOG_ANALYSIS_20261119.md 8절의 나.
-    {"name": "10시 개장일 진입 생략", "start": "20261120", "end": None,
+    {"name": "10시 개장일 진입 생략", "start": "20261120", "end": "20261218",
      "changed": ["KRX가 10:00에 여는 날(src/market_calendar.py)에는 진입하지 않는다"]},
+    # 12/18 장 마감 후 승격을 가정한 경계. 승격일이 밀리면 이 경계도 옮긴다.
+    # docs/HIGH_GAP_AMOUNT_FLOOR_20261218.md.
+    {"name": "고갭 대금 1억", "start": "20261221", "end": None,
+     "changed": ["갭 8~10% 구간의 예상 체결대금 하한을 10억에서 1억으로 내린다"
+                 "(F1_HIGH_GAP_MIN_EXPECTED_AMOUNT)"]},
 ]
 
 

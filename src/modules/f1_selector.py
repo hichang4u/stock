@@ -56,9 +56,13 @@ MIN_EXPECTED_AMOUNT = _env_float("F1_MIN_EXPECTED_AMOUNT", 100_000_000)
 # 2026-09-15: 50억 하한은 2026-07-06 밴드 도입 때 근거 없이 넣은 초기값이었고,
 # 08/20 백테스트에서 갭 8~10% 강세 종목 12건 중 7건(12~48억)이 이 하나에 막혔다.
 # 09/15 광전자(45.8억)도 같은 이유로 탈락해 10억으로 내린다.
+# 2026-12-18: 10억에도 측정 근거가 없었다. 12/18 한국첨단소재(대금 1.4억, 최종 호가 갭
+# 8.12%)가 막힌 뒤 상한가에 닿은 것을 보고 사용자가 정했다(결과를 본 뒤의 결정).
+# 일반 하한(MIN_EXPECTED_AMOUNT)과 같은 1억이라 8~10% 구간도 대금 요건이 사실상 같아진다.
+# 대금이 없거나 무효이면 여전히 fail-closed로 막는다.
 HIGH_GAP_MIN_EXPECTED_AMOUNT = _env_float(
     "F1_HIGH_GAP_MIN_EXPECTED_AMOUNT",
-    1_000_000_000,
+    100_000_000,
 )
 MIN_VOLUME_SURGE = _env_float("F1_MIN_VOLUME_SURGE", 0.0)
 

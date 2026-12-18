@@ -72,24 +72,38 @@ def test_score_matches_production_selector_on_synthetic_rows():
         assert score(row, BASELINE) == pytest.approx(f1_selector.f1_score(row), abs=1e-4)
 
 
-def test_baseline_ranking_matches_production_on_current_config_days(tmp_path):
-    """현행 설정으로 찍힌 스냅샷에서는 운영 랭킹과 종목·순서가 같아야 한다.
+# 스냅샷 행의 gap_allowed 는 찍힐 때의 고갭 대금 하한으로 정해져 있다. 그래서 날짜마다
+# 그때의 하한으로 하네스와 운영을 함께 돌려야 같은 답을 비교할 수 있다.
+# 2026-12-18 결정으로 10억 → 1억(12/21 적용 가정, 승격일이 밀리면 경계도 옮긴다).
+_HIGH_GAP_FLOOR_ERAS = [
+    ("20260812", "20261218", 1_000_000_000),
+    ("20261221", None, BASELINE.high_gap_min_amount),
+]
+
+
+def test_baseline_ranking_matches_production_on_current_config_days(monkeypatch):
+    """같은 설정으로 찍힌 스냅샷에서는 운영 랭킹과 종목·순서가 같아야 한다.
 
     2026-08-12 이전 스냅샷은 F1_GAP_MIN 이 3% 이던 시절의 gap_allowed 를 품고 있어
     비교 대상이 아니다. 하네스는 모든 날에 같은 정책을 다시 적용하는 게 목적이다.
     """
     universes = load_universes()
-    current = {d: u for d, u in universes.items() if d >= "20260812"}
-    if not current:
+    compared = 0
+    for start, end, floor in _HIGH_GAP_FLOOR_ERAS:
+        days = {d: u for d, u in universes.items() if d >= start and (end is None or d <= end)}
+        policy = replace(BASELINE, high_gap_min_amount=floor, recheck_high_gap_min_amount=floor)
+        monkeypatch.setattr(f1_selector, "HIGH_GAP_MIN_EXPECTED_AMOUNT", floor)
+        for date, universe in days.items():
+            mine = [c["ticker"] for c in rank(universe, policy)]
+            prod = [c["ticker"] for c in f1_selector.rank_candidates(universe)]
+            assert mine == prod, f"{date} 랭킹 불일치"
+            compared += 1
+    if not compared:
         # 이 테스트는 운영이 남긴 data/f1_snapshots 를 읽는다. 20260903에
         # `git worktree remove` 가 정션을 따라가 그 디렉터리를 통째로 지웠고,
         # 09:00의 예상체결 상태라 재생성이 불가능하다. 장이 다시 스냅샷을
         # 쌓으면 저절로 돌아온다 — 그때까지 실패로 두면 스위트의 신호가 죽는다.
         pytest.skip("data/f1_snapshots 에 현행 설정(20260812 이후) 스냅샷이 없다")
-    for date, universe in current.items():
-        mine = [c["ticker"] for c in rank(universe, BASELINE)]
-        prod = [c["ticker"] for c in f1_selector.rank_candidates(universe)]
-        assert mine == prod, f"{date} 랭킹 불일치"
 
 
 # ── 정책 파라미터가 의도한 방향으로만 움직이는가 ────────────────────────
@@ -117,10 +131,11 @@ def test_high_gap_amount_floor_gates_selection():
     """고갭 대금 하한을 낮추면 걸러지던 8%대 중소형주가 후보로 들어온다."""
     row = {"ticker": "A", "gap_pct": 0.084, "expected_amount": 800_000_000,
            "avg_amount_5d": 1_000_000_000}
-    assert selection_rejection(row, BASELINE) == "HIGH_GAP"
+    tightened = replace(BASELINE, name="X", high_gap_min_amount=1_000_000_000)
+    assert selection_rejection(row, tightened) == "HIGH_GAP"
 
-    loosened = replace(BASELINE, name="X", high_gap_min_amount=500_000_000)
-    assert selection_rejection(row, loosened) is None
+    # 2026-12-18부터 기본 하한은 1억이라 8억짜리 8%대 종목이 후보로 들어온다.
+    assert selection_rejection(row, BASELINE) is None
 
 
 def test_gap_hard_max_bounds_the_universe():
