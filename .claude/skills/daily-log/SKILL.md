@@ -171,6 +171,9 @@ for l in open('data/logs/<YYYYMMDD>.jsonl',encoding='utf-8'):
 `keepalive ping timeout` 단절은 큐 포화 계열이라 무겁게 본다. 다른 사유의 단절은
 서버·네트워크 쪽일 수 있다.
 
+첫 틱이 오기 전에 찍힌 `WS_STALE`·`WS_RECOVERED`·`F4_HEARTBEAT`의 `last_price`는 **전날 종목의 마지막 가격일 수 있다.** 오늘 가격으로
+읽지 않는다. 매매 판단에는 쓰이지 않는다(`docs/LAST_TICK_PRICE_STALE_FOLLOWUP_20261218.md`, 2026-12-22 결정 가).
+
 **정각이 아닌 단절을 매일 센다**(`docs/WS_REST_OUTAGE_FOLLOWUP_20261021.md` 10절, 2026-11-03 결정 사).
 매시 정각(`hh:00:00 ~ 04`) 밖의 `WS_DISCONNECTED`와 `keepalive ping timeout` 건수를 보고에 한 줄로 적는다.
 0건이어도 적는다. 그날 보유 중(진입 ~ 청산)이었던 단절은 따로 표시한다.
