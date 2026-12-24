@@ -383,7 +383,8 @@ requirements-dev.txt (개발/테스트 전용)
 
   $Settings = New-ScheduledTaskSettingsSet `
     -ExecutionTimeLimit (New-TimeSpan -Minutes 1) `
-    -RestartCount 0
+    -Priority 5 `
+    -RestartCount 0    # Priority를 빼면 7(낮음)이고 봇이 물려받는다
 
   Register-ScheduledTask `
     -TaskName "StockBot_Watchdog" `
