@@ -108,10 +108,10 @@ try {
     if ($null -ne $role) { $role = ($role | Select-Object -First 1).Trim().ToLower() }
     $roleLabel = "(없음)"
     if ($null -ne $role) { $roleLabel = $role }
-    if ($role -ne "prod") {
-        Fail "승격은 운영 트리에서만 실행합니다. 현재 역할: $roleLabel`n  운영 트리:  D:\Private\stock-prod\scripts\promote_interactive.ps1 -Tag $Tag"
+    if ($role -ne "prod" -and $role -ne "real") {
+        Fail "승격은 운영 트리(prod, real)에서만 실행합니다. 현재 역할: $roleLabel`n  운영 트리:  D:\Private\stock-prod\scripts\promote_interactive.ps1 -Tag $Tag"
     }
-    Write-Host "  [OK] prod ($repoRoot)" -ForegroundColor Green
+    Write-Host "  [OK] $role ($repoRoot)" -ForegroundColor Green
 
     Section ".env 인코딩"
     if (-not (Test-Path -LiteralPath $envPath -PathType Leaf)) { Fail ".env 가 없습니다: $envPath" }

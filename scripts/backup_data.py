@@ -20,9 +20,27 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT))
+
+from src.utils import tree_role  # noqa: E402
+
+
+def default_dest(root: Path) -> Path:
+    """백업 폴더. 실계좌 봇은 따로 쓴다.
+
+    두 봇이 한 폴더를 쓰면 KEEP개 회전이 서로의 백업을 지우고, 그날 먼저 뜬 쪽 때문에
+    `--skip-if-today`가 다른 쪽 백업을 건너뛴다.
+    """
+    name = "stock_backups"
+    if tree_role.read_role(root) == tree_role.ROLE_REAL:
+        name = "stock_backups_real"
+    return root.parent / name
+
+
 DATA = ROOT / "data"
 # 저장소 바깥. .worktrees 안이나 data/ 밑에 두면 이번 사고를 그대로 반복한다.
-DEST_ROOT = ROOT.parent / "stock_backups"
+DEST_ROOT = default_dest(ROOT)
 KEEP = 10
 # 일일 백업에서 빼는 data/ 최상위 디렉터리. krx_daily 는 H5 판정용 KRX 원문 캐시다 —
 # 최대 약 644MB라 10벌이면 6.4GB이고, 다시 받을 수 있으며, KRX 약관상 계약이 끝나면

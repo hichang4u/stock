@@ -108,3 +108,15 @@ def test_backup_skips_the_krx_daily_cache_but_keeps_h5_log(tmp_path):
     assert not (dest / "krx_daily").exists()
     assert (dest / "h5" / "verdict_log.jsonl").exists()
     assert (dest / "f1_snapshots" / "20260909_090138.jsonl").exists()
+
+
+def test_default_dest_separates_the_real_account_tree(tmp_path):
+    """한 폴더에 섞이면 회전으로 서로 지우고, 먼저 뜬 쪽 때문에 다른 쪽이 건너뛴다."""
+    root = tmp_path / "tree"
+    root.mkdir()
+    assert backup_data.default_dest(root) == tmp_path / "stock_backups"
+    for role in ("dev", "prod"):
+        (root / ".stock-role").write_text(role, encoding="utf-8")
+        assert backup_data.default_dest(root) == tmp_path / "stock_backups"
+    (root / ".stock-role").write_text("real", encoding="utf-8")
+    assert backup_data.default_dest(root) == tmp_path / "stock_backups_real"

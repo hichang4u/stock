@@ -523,3 +523,17 @@ async def test_send_and_send_nowait_queue_identical_text():
     notifier.send_nowait("HARD_STOP", **alert)
 
     assert notifier._queue.get_nowait() == notifier._queue.get_nowait()
+
+
+def test_real_mode_alerts_are_marked_on_the_first_line(monkeypatch):
+    monkeypatch.setenv("KIS_MODE", "REAL")
+    text = notifier._format_alert_text("SOME_NEW_EVENT", level="WARN")
+    assert text.split("\n")[0].startswith("[실계좌] [")
+
+
+def test_paper_alerts_keep_the_same_first_line(monkeypatch):
+    monkeypatch.setenv("KIS_MODE", "PAPER")
+    paper = notifier._format_alert_text("SOME_NEW_EVENT", level="WARN")
+    monkeypatch.delenv("KIS_MODE")
+    assert notifier._format_alert_text("SOME_NEW_EVENT", level="WARN") == paper
+    assert "실계좌" not in paper

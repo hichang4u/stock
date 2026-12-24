@@ -9,12 +9,22 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
+
+import aiosqlite
 
 from src import db
 from src.modules import f3_entry
 from src.modules.exit_recovery import EXIT_RECOVERY_VERSION
 from src.release import strategy_fingerprint
+from src.utils import tree_role
+
+_ROOT = Path(__file__).resolve().parents[1]
+
+# 모의 봇 DB(trading.db)의 경로. 실계좌 봇은 다른 폴더에서 돌아 자기 DB에 모의 거래가
+# 없으므로 20건 증거를 여기서 읽는다. 비우면 자기 DB를 센다.
+ENV_PAPER_EVIDENCE_DB = "REAL_PAPER_EVIDENCE_DB"
 
 # AND 게이트의 항목 이름. 게이트 패키지를 불러오지 못했을 때도 같은 모양으로 차단하려고
 # 여기에도 둔다(`real_validation.gate.COMPONENTS`와 같은지는 테스트가 확인한다).
@@ -57,14 +67,40 @@ def _check(
     }
 
 
-async def _clean_paper_trade_count(fingerprint: str) -> int:
+def _tree_role() -> str | None:
+    return tree_role.read_role(_ROOT)
+
+
+async def _paper_evidence(fingerprint: str) -> tuple[int, str]:
+    """(PAPER 정상 청산 건수, 못 읽은 사유).
+
+    경로를 줬는데 읽지 못하면 0건이다. 자기 DB로 돌아가지 않는다. 읽기 전용으로 열므로
+    모의 봇의 DB를 바꾸지 않고, 경로가 틀려도 빈 파일을 만들지 않는다.
+    """
+    raw = os.getenv(ENV_PAPER_EVIDENCE_DB, "").strip()
+    if not raw:
+        return await _clean_paper_trade_count(fingerprint), ""
+    try:
+        # as_uri()가 공백·한글·#을 이스케이프한다.
+        uri = Path(raw).resolve().as_uri() + "?mode=ro"
+        async with aiosqlite.connect(uri, uri=True) as conn:
+            conn.row_factory = aiosqlite.Row
+            return await _clean_paper_trade_count(fingerprint, conn), ""
+    except Exception as exc:
+        return 0, f"모의 봇 DB를 읽지 못했다: {exc!r}"
+
+
+async def _clean_paper_trade_count(
+    fingerprint: str, conn: aiosqlite.Connection | None = None
+) -> int:
     """트랙 A의 무결한 PAPER 청산 건수. REAL 전환 게이트의 근거다.
 
     `track='A'`는 파라미터가 아니라 리터럴이다. 이 게이트는 트랙 A 실행 경로의
     실전 자격만을 판정하므로, 트랙 B가 쌓은 PAPER 실적이 A의 실탄 자격으로
     흘러들어가서는 안 된다.
     """
-    conn = db.get()
+    if conn is None:
+        conn = db.get()
     async with conn.execute(
         """SELECT COUNT(*) AS cnt
              FROM trades t
@@ -92,7 +128,8 @@ async def calculate() -> dict[str, Any]:
     fingerprint = strategy_fingerprint()
     # 운영자가 임계값을 낮춰 PAPER 증거를 우회할 수 없게 20회를 하한으로 둔다.
     target_trades = max(20, int(os.getenv("REAL_READINESS_MIN_PAPER_TRADES", "20")))
-    clean_trades = await _clean_paper_trade_count(fingerprint)
+    clean_trades, evidence_error = await _paper_evidence(fingerprint)
+    tree = _tree_role()
 
     code_checks = [
         _check(
@@ -111,7 +148,8 @@ async def calculate() -> dict[str, Any]:
         "passed": clean_trades >= target_trades,
         "weight": 30,
         "earned": paper_earned,
-        "detail": f"{clean_trades}/{target_trades}, fingerprint={fingerprint}",
+        "detail": f"{clean_trades}/{target_trades}, fingerprint={fingerprint}"
+        + (f", {evidence_error}" if evidence_error else ""),
     }]
 
     quote_raw = os.getenv("F3_FINAL_QUOTE_MAX_AGE_MS")
@@ -166,6 +204,15 @@ async def calculate() -> dict[str, Any]:
             _flag("REAL_CONFIG_VERIFIED"),
             4,
             detail="검증 후에만 REAL_CONFIG_VERIFIED=1",
+        ),
+        # 배점은 없지만 통과하지 못하면 차단한다. 런처를 거치지 않고 `python main.py`로
+        # 띄워도 모의·개발 폴더에서는 실거래가 열리지 않게 한다.
+        _check(
+            "real_tree_role",
+            "실계좌 전용 폴더에서 실행(.stock-role = real)",
+            tree == tree_role.ROLE_REAL,
+            0,
+            detail=f"role={tree or '(없음)'}",
         ),
     ]
 

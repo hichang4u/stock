@@ -126,7 +126,7 @@ def _spawn(log_dir: Path = LOG_DIR, popen=subprocess.Popen) -> int:
 
 
 def _default_release_check() -> tree_role.ReleaseState:
-    return tree_role.check_release_state(ROOT, tree_role.read_role(ROOT))
+    return tree_role.check_start_state(ROOT)
 
 
 def main(

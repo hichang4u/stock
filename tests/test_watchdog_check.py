@@ -330,10 +330,21 @@ def test_default_release_check_consults_the_real_tree_role():
     같은 값과 비교한다 — role-agnostic이라 Phase 3에서 이 스위트를 운영
     트리에서 돌려도(이 트리 자체가 prod가 되어도) 그대로 유효하다.
     """
-    expected = tree_role.check_release_state(
-        watchdog_check.ROOT, tree_role.read_role(watchdog_check.ROOT)
-    )
+    expected = tree_role.check_start_state(watchdog_check.ROOT)
     assert watchdog_check._default_release_check() == expected
+
+
+def test_default_release_check_refuses_a_mode_that_does_not_match_the_role(monkeypatch):
+    """모의 폴더에 실계좌 모드가 들어가면 워치독도 봇을 띄우지 않는다."""
+    monkeypatch.setattr(
+        tree_role, "check_release_state",
+        lambda root, role: tree_role.ReleaseState(True, "AT_RELEASE_TAG", "t"),
+    )
+    monkeypatch.setattr(tree_role, "read_role", lambda root: "prod")
+    monkeypatch.setenv("KIS_MODE", "REAL")
+    assert watchdog_check._default_release_check().reason == "MODE_MISMATCH"
+    monkeypatch.setenv("KIS_MODE", "PAPER")
+    assert watchdog_check._default_release_check().ok is True
 
 
 class _FakeProc:

@@ -98,8 +98,8 @@ $role = (Get-Content (Join-Path $repoRoot ".stock-role") -ErrorAction SilentlyCo
 if ($null -ne $role) { $role = $role.Trim().ToLower() }
 $roleLabel = "(없음)"
 if ($null -ne $role) { $roleLabel = $role }
-if ($role -ne "prod") { Fail "승격은 운영 트리에서만 실행합니다. 현재 역할: $roleLabel" }
-Write-Host "  [OK] prod" -ForegroundColor Green
+if ($role -ne "prod" -and $role -ne "real") { Fail "승격은 운영 트리(prod, real)에서만 실행합니다. 현재 역할: $roleLabel" }
+Write-Host "  [OK] $role" -ForegroundColor Green
 
 Section "안전 상태 확인"
 # restart_guard.py의 main()은 안전하면 0, 아니면 2를 반환한다 (1이 아니다).

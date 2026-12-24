@@ -121,8 +121,10 @@ def _format_alert_text(
     title = _ALERT_TITLES.get(event) or event.replace("_", " ").title()
     stock = _format_stock(ticker, name)
     content = _clean_message(message) if message else title
+    # 모의 봇과 실계좌 봇이 함께 돈다. 실계좌 알림만 표시하고 모의 알림은 그대로 둔다.
+    account = "[실계좌] " if os.getenv("KIS_MODE", "PAPER") == "REAL" else ""
     return "\n".join([
-        f"[{severity}] {title}",
+        f"{account}[{severity}] {title}",
         f"종목 : {stock}",
         f"내용 : {content}",
     ])

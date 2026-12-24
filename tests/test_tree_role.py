@@ -147,13 +147,14 @@ def _copy_tree_role_module_into(root: Path) -> None:
     (utils_dir / "tree_role.py").write_bytes(real_module.read_bytes())
 
 
-def _run_check(root: Path) -> subprocess.CompletedProcess:
+def _run_check(root: Path, flag: str = "--check") -> subprocess.CompletedProcess:
     # PYTHONDONTWRITEBYTECODE: 이 호출이 __pycache__를 만들면 prod 트리
     # 케이스에서 그 자체가 untracked 파일이 되어 TREE_DIRTY로 오판된다
     # (커밋 이후에 생기므로 초기 커밋에 같이 넣을 수도 없다).
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    env.pop("KIS_MODE", None)
     return subprocess.run(
-        [sys.executable, "-m", "src.utils.tree_role", "--check"],
+        [sys.executable, "-m", "src.utils.tree_role", flag],
         cwd=str(root),
         capture_output=True,
         text=True,
@@ -213,3 +214,115 @@ def test_require_prod_refuses_dev_tree(tmp_path):
 def test_require_prod_allows_prod_tree(tmp_path):
     _role(tmp_path, "prod")
     tree_role.require_prod(tmp_path)  # 예외가 나지 않으면 통과
+
+
+@pytest.mark.parametrize(
+    ("role", "mode", "ok"),
+    [
+        ("dev", "PAPER", True),
+        ("dev", "REAL", False),
+        ("dev", "DRY_RUN", False),
+        ("prod", "PAPER", True),
+        ("prod", "DRY_RUN", True),
+        ("prod", "REAL", False),
+        ("real", "REAL", True),
+        ("real", "PAPER", False),
+        ("real", "DRY_RUN", False),
+        # main.py는 KIS_MODE가 없으면 PAPER로 돈다.
+        ("prod", None, True),
+        ("real", None, False),
+        ("real", "", False),
+        # 코드는 대문자 "REAL"만 실계좌로 본다. 소문자는 어느 쪽도 아니므로 거부한다.
+        ("real", "real", False),
+        ("prod", "real", False),
+        ("unknown", "PAPER", False),
+        (None, "PAPER", False),
+    ],
+)
+def test_check_mode_binds_each_role_to_its_account(role, mode, ok):
+    """모의 폴더에 실계좌 설정이, 실계좌 폴더에 모의 설정이 들어가면 거부한다."""
+    assert tree_role.check_mode(role, mode).ok is ok
+
+
+def test_check_mode_reports_role_and_mode_on_mismatch():
+    state = tree_role.check_mode("prod", "REAL")
+    assert state.reason == "MODE_MISMATCH"
+    assert "prod" in state.detail and "REAL" in state.detail
+
+
+def test_real_role_needs_a_clean_release_tag_like_prod(tmp_path):
+    _role(tmp_path, "real")
+    _git_repo(tmp_path)
+    assert tree_role.check_release_state(tmp_path, "real").reason == "NOT_AT_RELEASE_TAG"
+
+    subprocess.run(["git", "tag", "release/20270101-1"], cwd=str(tmp_path), check=True)
+    assert tree_role.check_release_state(tmp_path, "real").ok is True
+
+    (tmp_path / "stray.py").write_text("x", encoding="utf-8")
+    assert tree_role.check_release_state(tmp_path, "real").reason == "TREE_DIRTY"
+
+
+def test_require_prod_refuses_the_real_tree(tmp_path):
+    """모의계좌 전량 청산 스크립트가 실계좌 폴더에서 돌면 안 된다."""
+    _role(tmp_path, "real")
+    with pytest.raises(SystemExit):
+        tree_role.require_prod(tmp_path)
+
+
+def test_read_mode_lets_the_process_environment_override_the_file(tmp_path):
+    """main.py의 load_dotenv()와 같은 우선순위다 — 이미 있는 환경변수가 이긴다."""
+    (tmp_path / ".env").write_text("KIS_MODE=PAPER\n", encoding="utf-8")
+    assert tree_role.read_mode(tmp_path, {}) == "PAPER"
+    assert tree_role.read_mode(tmp_path, {"KIS_MODE": "REAL"}) == "REAL"
+
+
+def test_read_mode_without_a_setting_is_none(tmp_path):
+    assert tree_role.read_mode(tmp_path, {}) is None
+
+
+def test_check_start_state_combines_release_and_mode(tmp_path):
+    _role(tmp_path, "dev")
+    (tmp_path / ".env").write_text("KIS_MODE=REAL\n", encoding="utf-8")
+    assert tree_role.check_start_state(tmp_path, {}).reason == "MODE_MISMATCH"
+    (tmp_path / "data" / "state").mkdir(parents=True)
+    assert tree_role.check_start_state(tmp_path, {"KIS_MODE": "PAPER"}).ok is True
+    (tmp_path / ".stock-role").unlink()
+    assert tree_role.check_start_state(tmp_path, {}).reason == "ROLE_MISSING"
+
+
+def test_main_check_start_exit_code_refuses_a_mode_mismatch(tmp_path):
+    """런처와 재시작 스크립트가 부르는 표면이다. --check는 모드를 보지 않는다."""
+    _copy_tree_role_module_into(tmp_path)
+    _role(tmp_path, "dev")
+    (tmp_path / ".env").write_text("KIS_MODE=REAL\n", encoding="utf-8")
+    assert _run_check(tmp_path).returncode == 0
+    refused = _run_check(tmp_path, "--check-start")
+    assert refused.returncode == 1, refused.stdout + refused.stderr
+    assert "MODE_MISMATCH" in refused.stdout
+
+
+def test_check_start_state_refuses_a_missing_state_folder(tmp_path):
+    """새로 만든 폴더에는 상태 폴더가 없고 봇은 만들지 않는다(2026-12-22 두 봇 시험).
+
+    그대로 띄우면 기동은 되지만 첫 매수 때 상태 저장이 실패한다. 띄우기 전에 알린다.
+    """
+    _role(tmp_path, "dev")
+    state = tree_role.check_start_state(tmp_path, {"KIS_MODE": "PAPER"})
+    assert state.reason == "STATE_DIR_MISSING"
+    assert "state" in state.detail
+    (tmp_path / "data" / "state").mkdir(parents=True)
+    assert tree_role.check_start_state(tmp_path, {"KIS_MODE": "PAPER"}).ok is True
+
+
+def test_check_start_state_uses_the_folder_the_bot_will_write_to(tmp_path):
+    _role(tmp_path, "dev")
+    (tmp_path / ".env").write_text("KIS_MODE=PAPER\nSTATE_DIR=custom\n", encoding="utf-8")
+    (tmp_path / "data" / "state").mkdir(parents=True)
+    assert tree_role.check_start_state(tmp_path, {}).reason == "STATE_DIR_MISSING"
+    (tmp_path / "custom").mkdir()
+    assert tree_role.check_start_state(tmp_path, {}).ok is True
+    # DRY_RUN이면 main.py가 상태 폴더를 바꿔 쓴다.
+    dry = {"DRY_RUN": "1"}
+    assert tree_role.check_start_state(tmp_path, dry).reason == "STATE_DIR_MISSING"
+    (tmp_path / "data" / "dry_run" / "state").mkdir(parents=True)
+    assert tree_role.check_start_state(tmp_path, dry).ok is True

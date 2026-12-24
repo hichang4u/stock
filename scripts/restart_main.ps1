@@ -71,6 +71,19 @@ function Assert-RestartSafe([string]$Phase, [switch]$ReportOnly) {
     }
 }
 
+# 기존 프로세스를 내리기 전에 본다. 폴더와 KIS_MODE가 어긋난 채 내리면 다시 띄울 수
+# 없다. -AllowUnsafeState로도 건너뛰지 않는다.
+Push-Location -LiteralPath $repoRoot
+try {
+    $startCheck = & $venvPython -m src.utils.tree_role --check-start
+    $startCheckExit = $LASTEXITCODE
+} finally {
+    Pop-Location
+}
+if ($startCheckExit -ne 0) {
+    throw "이 폴더는 봇을 띄울 수 없는 상태입니다. 실행 중인 프로세스는 그대로 둡니다: $startCheck"
+}
+
 Assert-RestartSafe "초기 점검" -ReportOnly:$WhatIfPreference
 
 $allProcesses = @(Get-CimInstance Win32_Process)

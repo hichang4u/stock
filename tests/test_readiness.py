@@ -37,6 +37,8 @@ def _safe_env(monkeypatch):
     }
     for key, value in values.items():
         monkeypatch.setenv(key, value)
+    monkeypatch.delenv(readiness.ENV_PAPER_EVIDENCE_DB, raising=False)
+    monkeypatch.setattr(readiness, "_tree_role", lambda: "real")
 
 
 async def test_new_strategy_fingerprint_starts_with_zero_paper_evidence(mem, monkeypatch):
@@ -238,3 +240,60 @@ async def test_first_ratio_env_cannot_disagree_with_runtime_gate(mem, monkeypatc
     )
     assert check["passed"] is True
     assert check["detail"] == "runtime FIRST_RATIO=1"
+
+
+async def test_real_is_blocked_outside_the_real_account_tree(mem, monkeypatch):
+    """`python main.py`로 직접 띄워도 모의·개발 폴더에서는 실거래가 열리지 않는다."""
+    _safe_env(monkeypatch)
+    await _twenty_clean_trades()
+
+    monkeypatch.setattr(readiness, "_tree_role", lambda: "prod")
+    report = await readiness.calculate()
+
+    assert report["percent"] == 100
+    assert report["operational_ready"] is False
+    assert report["eligible_for_real"] is False
+    assert any("실계좌 전용 폴더" in blocker for blocker in report["blockers"])
+
+
+async def _write_paper_bot_db(path) -> None:
+    await db.close()
+    await db.init(str(path))
+    await _twenty_clean_trades()
+    await db.close()
+
+
+async def test_real_tree_counts_the_paper_bots_trades(mem, monkeypatch, tmp_path):
+    """실계좌 폴더의 DB는 비어 있다. 증거는 모의 봇의 DB에 있다."""
+    _safe_env(monkeypatch)
+    # 한글·공백·#이 든 경로도 URI로 열려야 한다.
+    paper_dir = tmp_path / "모의 봇 #1"
+    paper_dir.mkdir()
+    paper_db = paper_dir / "trading.db"
+    await _write_paper_bot_db(paper_db)
+    before = paper_db.read_bytes()
+    await db.init(":memory:")
+
+    assert (await readiness.calculate())["clean_paper_trades"] == 0
+
+    monkeypatch.setenv(readiness.ENV_PAPER_EVIDENCE_DB, str(paper_db))
+    report = await readiness.calculate()
+
+    assert report["clean_paper_trades"] == 20
+    assert paper_db.read_bytes() == before
+
+
+async def test_unreadable_paper_evidence_counts_as_zero(mem, monkeypatch, tmp_path):
+    """경로가 틀렸다고 자기 DB로 돌아가지 않는다. 파일을 새로 만들지도 않는다."""
+    _safe_env(monkeypatch)
+    await _twenty_clean_trades()
+    missing = tmp_path / "none.db"
+    monkeypatch.setenv(readiness.ENV_PAPER_EVIDENCE_DB, str(missing))
+
+    report = await readiness.calculate()
+
+    assert report["clean_paper_trades"] == 0
+    assert report["eligible_for_real"] is False
+    detail = report["groups"][1]["checks"][0]["detail"]
+    assert "모의 봇 DB를 읽지 못했다" in detail
+    assert not missing.exists()
